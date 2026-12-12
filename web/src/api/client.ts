@@ -13,6 +13,55 @@ api.interceptors.request.use((config) => {
 
 let refreshing: Promise<string> | null = null
 
+export async function refreshAccessToken(): Promise<string> {
+  if (!refreshing) {
+    refreshing = axios
+      .post('/api/v2/auth/refresh', {}, { withCredentials: true })
+      .then((r) => {
+        const token: string = r.data.access_token
+        const store = useAuthStore.getState()
+        store.setTokens(token, r.data.username, r.data.role)
+        if (r.data.theme || r.data.lang) {
+          store.setPreferences(r.data.theme, r.data.lang)
+        }
+        return token
+      })
+      .finally(() => {
+        refreshing = null
+      })
+  }
+  return refreshing
+}
+
+export async function fetchWithAuth(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers)
+  const token = useAuthStore.getState().accessToken
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+
+  const res = await fetch(input, {
+    ...init,
+    headers,
+    credentials: init.credentials ?? 'include',
+  })
+
+  if (res.status !== 401) return res
+
+  try {
+    const newToken = await refreshAccessToken()
+    const retryHeaders = new Headers(init.headers)
+    retryHeaders.set('Authorization', `Bearer ${newToken}`)
+    return await fetch(input, {
+      ...init,
+      headers: retryHeaders,
+      credentials: init.credentials ?? 'include',
+    })
+  } catch (err) {
+    useAuthStore.getState().logout()
+    window.location.href = '/login'
+    throw err
+  }
+}
+
 api.interceptors.response.use(
   (res) => res,
   async (err) => {
@@ -31,18 +80,8 @@ api.interceptors.response.use(
       original.headers?.Authorization
     ) {
       original._retry = true
-      if (!refreshing) {
-        refreshing = axios
-          .post('/api/v2/auth/refresh', {}, { withCredentials: true })
-          .then((r) => {
-            const token = r.data.access_token
-            useAuthStore.getState().setTokens(token, r.data.username, r.data.role)
-            return token
-          })
-          .finally(() => { refreshing = null })
-      }
       try {
-        const token = await refreshing
+        const token = await refreshAccessToken()
         original.headers.Authorization = `Bearer ${token}`
         return api(original)
       } catch {

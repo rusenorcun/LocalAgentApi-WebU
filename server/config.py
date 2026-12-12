@@ -1,4 +1,5 @@
 """Merkezi ayarlar. Ortam degiskenleriyle override edilebilir."""
+import json
 import os
 import secrets
 from pathlib import Path
@@ -29,11 +30,6 @@ SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "qwen2.5:7b-instruct")
 # silinirse RAG sessizce devre disi kalir (panelde "yardimci" olarak gorunur).
 EMBED_MODEL = os.getenv("EMBED_MODEL", "bge-m3")
 
-# Kod yazma icin model (gelecekteki plan->code delege + katalog).
-CODER_MODEL = os.getenv("CODER_MODEL", "qwen3-coder:30b")
-# Plan->code delege: ana model plan yapar, kodu CODER_MODEL yazar.
-CODER_ENABLED = os.getenv("CODER_ENABLED", "true").lower() == "true"
-
 # Web aramasi (SADE hatti):
 #   * Tool destekli model  → arama karari + sorguyu ANA MODEL verir (native
 #     function calling; ayrica ara-model cagrisi YOK).
@@ -55,17 +51,96 @@ HELPER_KEEP_ALIVE = os.getenv("HELPER_KEEP_ALIVE", "10m")
 SEQUENTIAL_MODEL_LOADING = os.getenv("SEQUENTIAL_MODEL_LOADING", "true").lower() == "true"
 # Bu boyuttan (GB, diskteki model boyutu) buyuk modeller "buyuk" sayilir.
 BIG_MODEL_MIN_GB = float(os.getenv("BIG_MODEL_MIN_GB", "10"))
-# Yardimci (companion) model keep_alive'i — orn. plan->code'da coder: orkestrator
-# bellekte kalir, coder is biter bitmez cikar ("0" = hemen).
+# Yardimci (companion) model keep_alive'i: orkestrator bellekte kalir, yardimci
+# is biter bitmez cikar ("0" = hemen).
 SUB_MODEL_KEEP_ALIVE = os.getenv("SUB_MODEL_KEEP_ALIVE", "0")
 # Bosaltmanin /api/ps'te gorulmesi icin azami bekleme (sn). Asilirsa devam edilir.
 MODEL_UNLOAD_TIMEOUT = float(os.getenv("MODEL_UNLOAD_TIMEOUT", "30"))
-# API baglantisi (/v1, Ollama proxy, MCP relay) istisnasi: sirayi beklemez ama
+# API baglantisi (/v1, Ollama proxy, MCP relay): GPU kapisindan gecer (yerel Ollama);
 # keep_alive bu tavani asamaz — is bitince model en gec bu sure icinde bosalir.
 API_KEEP_ALIVE = os.getenv("API_KEEP_ALIVE", "2m")
+# GPU kapisi (services/model_gate.py): API/MCP istegi sirada en cok bu kadar saniye bekler
+# (sonra 503 + Retry-After); akisli isteklerde beklerken bu aralikta SSE yorum satiri gider.
+GATE_QUEUE_TIMEOUT_S = float(os.getenv("GATE_QUEUE_TIMEOUT_S", "300"))
+GATE_KEEPALIVE_S = float(os.getenv("GATE_KEEPALIVE_S", "15"))
+# --- Strata (ana makinede ayri bir cikarim sunucusu; services/strata.py) ---
+# Strata modelleri sohbette/API'de "strata/<ad>" olarak secilir. Strata, Ollama ile
+# ayni GPU'yu ve ~24 GB RAM'i kullandigi icin GPU kapisi (model_gate) ikisini asla
+# birlikte calistirmaz: Strata modeli gerektiginde Ollama'daki buyuk modeller
+# bosaltilir ve Strata baslatilir; Ollama buyuk modeli / ComfyUI gerektiginde Strata
+# durdurulur. Baslatma/durdurma ana makinedeki scripts/strata_agent.py uzerinden yapilir.
+STRATA_ENABLED = os.getenv("STRATA_ENABLED", "true").lower() == "true"
+# Strata sunucularinin adresi (port haric). Bos ise OLLAMA_HOST'un makinesi kullanilir
+# (Docker'da host.docker.internal, yerelde 127.0.0.1).
+def _host_of(url: str) -> str:
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    return f"{u.scheme or 'http'}://{u.hostname or '127.0.0.1'}"
+STRATA_HOST = (os.getenv("STRATA_HOST") or _host_of(OLLAMA_HOST)).rstrip("/")
+STRATA_AGENT_URL = (os.getenv("STRATA_AGENT_URL") or f"{STRATA_HOST}:11436").rstrip("/")
+STRATA_TOKEN_FILE = Path(os.getenv("STRATA_TOKEN_FILE", str(DATA_DIR / ".strata_agent_token")))
+# Model adi -> Strata profili (strata profile list) + portu. STRATA_MODELS_JSON ile degistirilebilir.
+_DEFAULT_STRATA_MODELS = {
+    "strata/qwen4": {"profile": "launch-qwen4", "port": 8082, "title": "Qwen 4 (Strata)",
+                     "desc": "Strata motorunda Qwen4-35B-A3B: hızlı (≈100+ tok/sn), 128K bağlam, araç çağırma ve düşünme."},
+    "strata/qwen4-sansursuz": {"profile": "launch-qwen4-sansursuz", "port": 8083,
+                               "title": "Qwen 4 Sansürsüz (Strata)",
+                               "desc": "Strata motorunda Qwen4-35B-A3B abliterated: 128K bağlam, araç çağırma ve düşünme."},
+}
+try:
+    STRATA_MODELS = json.loads(os.getenv("STRATA_MODELS_JSON", "")) or _DEFAULT_STRATA_MODELS
+except Exception:
+    STRATA_MODELS = _DEFAULT_STRATA_MODELS
+# Yukleme/baslatmanin hazir olmasi icin azami bekleme (sn). Yukleme ~25 sn, ilk baslatma ~35 sn-3 dk.
+STRATA_START_TIMEOUT = float(os.getenv("STRATA_START_TIMEOUT", "600"))
+# Strata bu kadar saniye kullanilmazsa MODELI bosaltilir (RAM/VRAM bosalir, sunucu acik kalir;
+# sonraki istek ~25 sn'de yeniden yukler). 0 = kapali.
+STRATA_IDLE_STOP_S = float(os.getenv("STRATA_IDLE_STOP_S", "1800"))
+# Strata'nin bagilam penceresi (yalniz bilgi/UI icin; motorun kendi --max-context'i gecerlidir).
+STRATA_NUM_CTX = int(os.getenv("STRATA_NUM_CTX", "131072"))
+
 # /v1 (OpenAI uyumlu) uclari icin varsayilan baglam penceresi. Oncelik:
 # istekteki num_ctx > baglantinin num_ctx'i (panel) > API_NUM_CTX > model katalogu.
-API_NUM_CTX = int(os.getenv("API_NUM_CTX", "32768"))
+API_NUM_CTX = int(os.getenv("API_NUM_CTX", "131072"))
+
+# Model basina API baglami (token). Oncelik: istemci num_ctx > bu sozluk > baglanti degeri > API_NUM_CTX.
+# Web sohbet bundan etkilenmez (NUM_CTX). Degerler RTX 4070 Ti SUPER 16 GB'ta olculdu: baglam alani baştan
+# ayrilir; gemma4:26b 262144'te bile 46 tok/sn verir. qwen4 (56B MoE, 36 GB) zaten kismen CPU'da
+# calisir: baglami buyutmek KV onbellegini de CPU'ya tasir, bu yuzden 131072'de tutulur.
+# qwen4-512k ayni agirliklarin 524288 baglamli Modelfile'idir (uzun-baglam API istemcileri icin).
+_DEFAULT_API_MODEL_NUM_CTX = {
+    "gpt-oss:20b": 131072,       # model azami
+    "gemma4:26b": 262144,        # model azami
+    "qwen4:latest": 131072,      # azami 1048576 (KV CPU'ya tasar)
+    "qwen4-512k:latest": 524288, # Modelfile num_ctx
+}
+
+
+def _parse_model_ctx(raw: str | None, defaults: dict[str, int]) -> dict[str, int]:
+    """API_MODEL_NUM_CTX ortam degiskenini (JSON nesnesi) varsayilanlarin ustune bindirir.
+
+    Deger 0 = o modeli sozlukten cikar; negatif/ondalikli/metin degerler ve bozuk JSON sessizce yok sayilir.
+    """
+    out = dict(defaults)
+    if not raw or not raw.strip():
+        return out
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return out
+    if not isinstance(data, dict):
+        return out
+    for name, val in data.items():
+        if not isinstance(name, str) or isinstance(val, bool) or not isinstance(val, int):
+            continue
+        if val == 0:
+            out.pop(name.strip(), None)
+        elif val > 0:
+            out[name.strip()] = val
+    return out
+
+
+API_MODEL_NUM_CTX = _parse_model_ctx(os.getenv("API_MODEL_NUM_CTX"), _DEFAULT_API_MODEL_NUM_CTX)
 # /v1 isteklerinde Ollama yanitini bekleme siniri (saniye). 0 = sinirsiz.
 API_READ_TIMEOUT = os.getenv("API_READ_TIMEOUT", "0")
 # TÜM yardımcı model çağrılarında TEK sabit num_ctx kullanılır. Aynı model
@@ -158,7 +233,7 @@ IMAGE_MAX_EDGE = int(os.getenv("IMAGE_MAX_EDGE", "768"))
 # gercek sekil/grafiklere gitsin. Dogrudan yuklenen gorsele uygulanmaz.
 MIN_IMAGE_EDGE = int(os.getenv("MIN_IMAGE_EDGE", "96"))
 # Vision modeli (Tepegöz/Korkut Ata) DOĞRUDAN görsel aldığında daha yüksek çözünürlük
-# ve daha çok görsel gönderilir (caption hattındaki küçültmeye gerek yok).
+# ve daha çok görsel gönderilir.
 # Mistral Small 3.1: ~1024px kenar, istem başına 10 görsele kadar.
 VISION_MAX_EDGE = int(os.getenv("VISION_MAX_EDGE", "1024"))
 VISION_MAX_IMAGES = int(os.getenv("VISION_MAX_IMAGES", "10"))
@@ -170,23 +245,35 @@ PAGE_TEXT_THRESHOLD = int(os.getenv("PAGE_TEXT_THRESHOLD", "40"))
 # VRAM cokmesi yasarsaniz guvenli kacis yolu.
 ENABLE_IMAGE_ANALYSIS = os.getenv("ENABLE_IMAGE_ANALYSIS", "true").lower() == "true"
 
-# --- Gorsel -> metin (caption) hatti ---
-# AÇIKSA: yukleme aninda her gorsel AYRI bir kucuk VL modeliyle metne dokulur,
-# dosya metniyle birlestirilip tek markdown yapilir. Ana modele SADECE metin gider
-# (36B'de vision yuku olmaz -> 16GB'da cokme yok). Onerilen yontem.
-IMAGE_TO_TEXT = os.getenv("IMAGE_TO_TEXT", "true").lower() == "true"
-# Gorselleri aciklayan kucuk, VRAM'e sigan VL modeli. Once: ollama pull qwen3-vl:8b
-CAPTION_MODEL = os.getenv("CAPTION_MODEL", "qwen3-vl:8b")
-# Caption turu icin baglam (kucuk).
-CAPTION_NUM_CTX = int(os.getenv("CAPTION_NUM_CTX", "4096"))
-# Caption modeli icin GPU katman (0 = otomatik). VL kucukse sigar.
-CAPTION_NUM_GPU = int(os.getenv("CAPTION_NUM_GPU", "0"))
-# Gorsel basina caption metni azami karakter.
+# --- Gorsel betimleme (yalnizca RAG belge yukleme) ---
+# Proje belgesindeki gorseller, AKTIF model gorsel yetenekliyse o modelle metne
+# dokulur (model zaten bellekte -> ikinci model yuklenmez). Degilse atlanir.
+# Gorsel basina betimleme metni azami karakter.
 CAPTION_MAX_CHARS = int(os.getenv("CAPTION_MAX_CHARS", "4000"))
-# Caption istemi (modelden ne istedigimiz).
-CAPTION_PROMPT = os.getenv("CAPTION_PROMPT",
+
+# --- Sistem promptlari (admin panelinden canli duzenlenebilir) ---
+# Sunucunun modele kendiliginden ekledigi talimatlar. Bos birakilirsa varsayilana doner.
+PROMPT_SUMMARY = os.getenv("PROMPT_SUMMARY",
+    "Sen bir konusma ozetleyicisin. Verilen onceki ozet ve yeni mesajlari, "
+    "ileride sohbete devam etmek icin gereken TUM onemli bilgileri (kararlar, "
+    "olgular, isimler, tercihler, devam eden gorevler) koruyarak tek, kisa ve "
+    "tutarli bir ozette birlestir. Ozeti konusmanin dilinde yaz. Sadece ozeti dondur.")
+# Surekli ozetin modele verilirken basina eklenen baslik.
+PROMPT_SUMMARY_PREFIX = os.getenv("PROMPT_SUMMARY_PREFIX", "Onceki konusmanin ozeti:")
+# Proje belgesi (RAG) kesitlerinin basindaki talimat.
+PROMPT_RAG = os.getenv("PROMPT_RAG",
+    "Proje Belgeleri (ilgili kesimler). Yaniti bunlara dayandir ve "
+    "kaynak numaralariyla ([1], [2]) atif yap:")
+# Web arama sonuclarinin basindaki talimat. {query} arama sorgusuyla degistirilir.
+PROMPT_WEB_SEARCH = os.getenv("PROMPT_WEB_SEARCH",
+    "[WEB ARAMA SONUCLARI]\n"
+    "Asagidaki guncel web kaynaklari '{query}' sorgusu icin getirildi. "
+    "Yanitini bu kaynaklara dayandir, kaynak numaralariyla ([1], [2]) atif yap "
+    "ve kaynaklarda olmayan bilgi uydurma.")
+# RAG belgesindeki gorseli betimleme istemi (eski adi: CAPTION_PROMPT).
+PROMPT_IMAGE_CAPTION = os.getenv("PROMPT_IMAGE_CAPTION", os.getenv("CAPTION_PROMPT",
     "Bu gorseli ayrintili ve tarafsiz acikla. Icindeki metin, tablo, grafik, "
-    "sema, sekil ve onemli detaylari yaz. Yorum katma, sadece icerigi aktar.")
+    "sema, sekil ve onemli detaylari yaz. Yorum katma, sadece icerigi aktar."))
 
 # --- Soruya bagli gorsel okuma (query-aware vision) KALDIRILDI ---
 # Yeni kural: ana model gorsel yetenekliyse gorseller dogrudan ona gider;
@@ -225,8 +312,8 @@ OLLAMA_PROXY_FORCE = os.getenv("OLLAMA_PROXY_FORCE", "true").lower() == "true"
 # Aider gibi OpenAI-compatible istemciler https://api.rorcun.com/v1 uzerinden
 # baglanir. /v1/models, /v1/chat/completions, /v1/completions ucları
 # mevcut Ollama baglantilarini OpenAI formatinda sunar.
-AIDER_DEFAULT_MODEL = os.getenv("AIDER_DEFAULT_MODEL", "qwen3-coder:30b")
-AIDER_REASONING_MODEL = os.getenv("AIDER_REASONING_MODEL", "gpt-oss:120b")
+AIDER_DEFAULT_MODEL = os.getenv("AIDER_DEFAULT_MODEL", "qwen4:latest")
+AIDER_REASONING_MODEL = os.getenv("AIDER_REASONING_MODEL", "qwen4:latest")
 
 # --- MCP HTTP relay (mcp/ollama_mcp.py) — panel yonetimi ---
 # Panel bu adresteki /healthz ve /mcp uclarini izler, sureci baslatir/durdurur.
@@ -255,3 +342,41 @@ MCP_LOG_FILE = DATA_DIR / "mcp_server.log"
 # yerel/bedava hibrit skor + MMR ile yapilir (bkz. rag_context._mmr).
 # Bu deger yalnizca MMR'in secim yapacagi aday havuzu buyuklugudur.
 RAG_RERANK_CANDIDATES = int(os.getenv("RAG_RERANK_CANDIDATES", "16"))
+
+# --- Gorsel uretim (ComfyUI, Windows host'ta) ---
+# Kimlik dogrulamasi YOK: yalniz loopback/Docker agi. Caddy'ye ASLA acma.
+COMFY_HOST = os.getenv("COMFY_HOST", "http://127.0.0.1:8188")
+# Prompt ureticisi: icerik politikasini (prompt_crafter) uygulayan standart model.
+IMAGE_PROMPT_MODEL = os.getenv("IMAGE_PROMPT_MODEL", "qwen4:latest")
+IMAGES_DIR = DATA_DIR / "images"
+IMAGE_GEN_ENABLED = os.getenv("IMAGE_GEN_ENABLED", "true").lower() == "true"
+# Dis API (images_api): API anahtari basina ayni anda aktif (kuyrukta+calisan) is siniri.
+IMAGE_API_MAX_ACTIVE = int(os.getenv("IMAGE_API_MAX_ACTIVE", "3"))
+# Admin 'Modeller & Depolama' sayfasi: ComfyUI models klasorunun (salt-okunur) konteyner icindeki yolu.
+# Bos/baglanmamissa sayfa yalniz ComfyUI'nin /models ad listesine duser (boyut yok).
+COMFY_MODELS_DIR = os.getenv("COMFY_MODELS_DIR", "").strip()
+# Gorseller YALNIZ data/images altinda tutulur: ComfyUI'nin kendi output klasorune
+# yazdigi kopya, gorsel alindiktan sonra buradan silinir. Bos/erisilemez = silme yok
+# (or. Docker'da ComfyUI ciktisi konteynerden gorunmuyorsa).
+def _default_comfy_output() -> str:
+    candidates = []
+    if COMFY_MODELS_DIR:
+        candidates.append(Path(COMFY_MODELS_DIR).parent / "output")
+    candidates.append(Path(r"C:\AI\ComfyUI_windows_portable\ComfyUI\output"))
+    for c in candidates:
+        if c.is_dir():
+            return str(c)
+    return ""
+
+
+COMFY_OUTPUT_DIR = os.getenv("COMFY_OUTPUT_DIR", "").strip() or _default_comfy_output()
+# Duzenleme kaynaklari ComfyUI'nin input/localagent klasorune /upload/image ile yuklenir ve
+# is bitince buradan silinir. Bos/erisilemez = silme yok (dosyalar overwrite ile birikmez).
+COMFY_INPUT_DIR = os.getenv("COMFY_INPUT_DIR", "").strip() or (
+    str(Path(COMFY_OUTPUT_DIR).parent / "input") if COMFY_OUTPUT_DIR
+    and (Path(COMFY_OUTPUT_DIR).parent / "input").is_dir() else "")
+# Duzenleme icin yuklenen kaynak gorseller: boyut/piksel siniri ve saklama suresi (saat).
+IMAGE_UPLOAD_MAX_BYTES = int(os.getenv("IMAGE_UPLOAD_MAX_BYTES", str(20 * 1024 * 1024)))
+IMAGE_UPLOAD_MAX_PIXELS = int(os.getenv("IMAGE_UPLOAD_MAX_PIXELS", str(25_000_000)))
+IMAGE_UPLOAD_TTL_HOURS = int(os.getenv("IMAGE_UPLOAD_TTL_HOURS", "24"))
+

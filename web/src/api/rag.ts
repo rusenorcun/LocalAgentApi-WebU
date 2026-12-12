@@ -6,10 +6,12 @@ export const queryRag = (q: string, docIds?: number[]) =>
   api.post<{ chunks: Array<{ text: string; doc_name: string; score: number }> }>(
     '/api/v2/rag/query', { q, doc_ids: docIds }
   )
-export const uploadDocument = (file: File) => {
+// chatId: görseller o sohbetin modeli görsel yetenekliyse onunla betimlenir, değilse atlanır.
+export const uploadDocument = (file: File, chatId?: string) => {
   const form = new FormData()
   form.append('file', file)
-  return api.post('/api/v2/rag/documents', form, {
+  const qs = chatId ? `?chat_id=${encodeURIComponent(chatId)}` : ''
+  return api.post(`/api/v2/rag/documents${qs}`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
   })
 }

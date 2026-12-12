@@ -24,8 +24,6 @@ EDITABLE: dict[str, type] = {
     "ENABLE_THINKING": bool,
     "ALLOW_REGISTRATION": bool,
     # Dosya / gorsel
-    "IMAGE_TO_TEXT": bool,
-    "CAPTION_MODEL": str,
     "ENABLE_IMAGE_ANALYSIS": bool,
     "MAX_IMAGES_PER_FILE": int,
     "IMAGE_MAX_EDGE": int,
@@ -33,7 +31,17 @@ EDITABLE: dict[str, type] = {
     "MULTIMODAL_NUM_CTX": int,
     "NUM_GPU": int,
     "NUM_GPU_MULTIMODAL": int,
+    # Sistem promptlari (sunucunun modele ekledigi talimatlar)
+    "PROMPT_SUMMARY": str,
+    "PROMPT_SUMMARY_PREFIX": str,
+    "PROMPT_RAG": str,
+    "PROMPT_WEB_SEARCH": str,
+    "PROMPT_IMAGE_CAPTION": str,
 }
+
+# settings.json uygulanmadan ONCEKI degerler (env/kod varsayilani) — panelde
+# "varsayilana don" icin; bos birakilan prompt da buna doner.
+DEFAULTS: dict = {k: getattr(config, k) for k in EDITABLE}
 
 
 # G7: Sayısal anahtarlar için güvenli aralıklar — admin uçuk bir değer girince
@@ -105,6 +113,8 @@ def update(changes: dict) -> dict:
                 val = _coerce(EDITABLE[k], v, key=k)
             except (ValueError, TypeError):
                 continue
+            if k.startswith("PROMPT_") and not val.strip():
+                val = DEFAULTS[k]
             setattr(config, k, val)
             data[k] = val
             applied[k] = val

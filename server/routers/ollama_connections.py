@@ -32,10 +32,11 @@ from pydantic import BaseModel, Field, field_validator
 from .. import config
 from ..auth_v2 import current_user, require_admin
 from ..database import User
+from ..services import model_gate
 
 router = APIRouter(prefix="/api/v2/ollama", tags=["ollama_connections"])
 
-# Baglanti bazli num_ctx ust siniri (256k: qwen3-coder vb. uzun baglamli modeller).
+# Baglanti bazli num_ctx ust siniri (256k+: qwen4 vb. uzun baglamli modeller).
 MAX_CONN_NUM_CTX = 262144
 
 _CONNS_FILE: Path = config.DATA_DIR / "ollama_connections.json"
@@ -187,6 +188,20 @@ def effective_num_ctx(conn: Optional[dict]) -> int:
     if conn and conn.get("num_ctx") is not None:
         return int(conn["num_ctx"])
     return int(config.API_NUM_CTX or 0)
+
+
+def model_num_ctx(model: Optional[str]) -> int:
+    """Modele ozel API baglami (config.API_MODEL_NUM_CTX); tanimli degilse 0.
+
+    Etiketsiz ad ':latest' sayilir (gpt-oss == gpt-oss:latest); farkli etiketler farkli modeldir.
+    """
+    name = model_gate._norm(model)
+    if not name:
+        return 0
+    for key, val in config.API_MODEL_NUM_CTX.items():
+        if model_gate._norm(key) == name:
+            return int(val)
+    return 0
 
 
 # --- Ollama istemcisi --------------------------------------------------------

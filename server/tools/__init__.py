@@ -54,3 +54,4 @@ def ollama_tools_payload(names=None) -> list[dict]:
 from . import web_search_tool  # noqa: E402,F401
 from . import calculator_tool  # noqa: E402,F401
 from . import python_tool      # noqa: E402,F401
+from . import image_tool       # noqa: E402,F401

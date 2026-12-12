@@ -23,11 +23,11 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from httpx import Timeout
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from .. import config
-from ..auth_v2 import require_admin
-from ..database import User
+from ..database import get_session
 from ..services import model_gate
 
 # Ollama proxy için timeout: uzun üretimler/streaming göz önünde bulunduruldu.
@@ -73,7 +73,7 @@ async def ollama_proxy(
     connection_id: str,
     path: str,
     request: Request,
-    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_session),
 ):
     """Kayıtlı bağlantıya API key doğrulaması yaparak güvenli proxy."""
     conn = _get_connection(connection_id)
@@ -87,7 +87,13 @@ async def ollama_proxy(
     provided_key = ""
     if auth_header.lower().startswith("bearer "):
         provided_key = auth_header[7:].strip()
-    if not _verify_api_key(conn, provided_key):
+    authorized = _verify_api_key(conn, provided_key)
+    if not authorized and provided_key:
+        from .api_keys import current_user_by_api_key
+        found = await current_user_by_api_key(provided_key, db)
+        if found and found[0].role == "admin":
+            authorized = True
+    if not authorized:
         raise HTTPException(
             status_code=401,
             detail="Geçersiz veya eksik Ollama API anahtarı.",
@@ -108,8 +114,8 @@ async def ollama_proxy(
     method = request.method
     body, ct = await _read_request_body(request)
 
-    # API istisnasi: sirali yukleme kapisini beklemez; keep_alive API tavanina
-    # kirpilir ve model istek suresince "API'de aktif" sayilir (bosaltilmaz).
+    # API baglantisi: yerel baglantida GPU kapisindan gecer (sira beklenir); keep_alive API
+    # tavanina kirpilir ve model istek suresince "API'de aktif" sayilir (bosaltilmaz).
     model = None
     if method == "POST" and body and path.strip("/") in _MODEL_RUN_PATHS:
         try:
@@ -120,13 +126,21 @@ async def ollama_proxy(
             model = data.get("model") or data.get("name")
             data["keep_alive"] = model_gate.api_keep_alive(data.get("keep_alive"))
             if path.strip("/") in ("api/chat", "api/generate"):
-                from .ollama_connections import effective_num_ctx
-                ctx = effective_num_ctx(conn)
+                from .ollama_connections import effective_num_ctx, model_num_ctx
+                ctx = model_num_ctx(model) or effective_num_ctx(conn)
                 opts = data.get("options") if isinstance(data.get("options"), dict) else {}
                 if ctx > 0 and not opts.get("num_ctx"):
                     data["options"] = opts | {"num_ctx": ctx}
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-    lease = model_gate.ApiLease(model)
+    try:
+        lease = await model_gate.acquire(model, local=bool(conn.get("is_local")), api=True,
+                                         timeout=config.GATE_QUEUE_TIMEOUT_S)
+    except model_gate.GateTimeout as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Sırada bekleme süresi doldu ({e}). Daha sonra tekrar deneyin.",
+            headers={"Retry-After": "30"},
+        )
 
     # Client, yanit akisi bitene kadar ACIK kalmali; akis sonunda kapatilir.
     client = httpx.AsyncClient(timeout=_PROXY_TIMEOUT, follow_redirects=False)

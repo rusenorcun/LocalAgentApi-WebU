@@ -1,6 +1,7 @@
 """API v2 — Model kataloğu: listeleme (kullanıcı) + yönetim (admin)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -139,12 +140,11 @@ async def admin_list_models(
     ollama_names = {m["name"] for m in ollama_raw}
     catalog_names = {m.ollama_name for m in catalog}
 
-    # Sistem tarafindan referanslanan YARDIMCI modeller (ozetleme, caption,
-    # coder, embedding...). Katalogda yoklar ama SILINIRSE ozellikler bozulur
+    # Sistem tarafindan referanslanan YARDIMCI modeller (ozetleme,
+    # embedding...). Katalogda yoklar ama SILINIRSE ozellikler bozulur
     # — panelde ayrica isaretlenir.
     helper_names = {n for n in (
-        config.MODEL_NAME, config.SUMMARY_MODEL, config.CODER_MODEL,
-        config.CAPTION_MODEL, config.EMBED_MODEL,
+        config.MODEL_NAME, config.SUMMARY_MODEL, config.EMBED_MODEL,
     ) if n}
     _sizes = {m["name"]: m.get("size", 0) for m in ollama_raw}
 
@@ -307,9 +307,14 @@ async def admin_retune(admin: User = Depends(require_admin)):
 @router.get("/admin/status")
 async def admin_ollama_status(admin: User = Depends(require_admin)):
     """Çalışan (VRAM'de yüklü) + diskte yüklü modeller — sağlık/VRAM paneli için."""
+    from ..services import strata
     running = await chat.running_models()
     installed = await chat.list_models()  # [{name, size}]
-    return {"running": running, "installed": installed}
+    try:
+        strata_models = await strata.status()  # [{name, title, up, profile}]
+    except Exception:
+        strata_models = []
+    return {"running": running, "installed": installed, "strata": strata_models}
 
 
 @router.post("/admin/uninstall")
@@ -342,20 +347,42 @@ async def admin_pull(name: str = Body(..., embed=True), admin: User = Depends(re
 # ── Sistem monitörü ve model yönetimi ───────────────────────────────────────────
 
 class SystemStats(BaseModel):
-    cpu_usage: float
-    memory_usage: float
-    disk_usage: float
-    active_processes: int
-    running_model: str | None = None
-    # İzleç ek alanları (services/system_stats.collect)
+    # Değer ölçülemiyorsa None döner (ör. ana makine telemetrisi kapalı) — UI "—" gösterir.
+    telemetry_source: str | None = None  # host | local | none
+    cpu_usage: float | None = None  # Ollama süreçleri, tüm çekirdeklere normalize
     cpu_count: int | None = None
+    cpu_cores_usage: list[float] | None = None
+    system_cpu_usage: float | None = None
+    memory_usage: float | None = None
     memory_used_gb: float | None = None
     memory_total_gb: float | None = None
+    ram_private_gb: float | None = None
+    system_ram_used_gb: float | None = None
+    system_ram_usage_percent: float | None = None
+    vram_usage: float | None = None
+    vram_used_gb: float | None = None
+    vram_used_mb: float | None = None
+    vram_total_gb: float | None = None
+    vram_total_mb: float | None = None
+    gpu_usage: float | None = None
+    ollama_gpu_usage: float | None = None
+    gpu_name: str | None = None
+    gpu_memory_used_gb: float | None = None
+    disk_usage: float | None = None
     disk_used_gb: float | None = None
     disk_total_gb: float | None = None
+    disk_free_gb: float | None = None
+    disk_read_mbs: float | None = None
+    disk_write_mbs: float | None = None
+    active_processes: int = 0
+    process_names: list[str] | None = None
+    running_model: str | None = None
+    running_models: list[dict] | None = None
+    ollama_online: bool = True
     uptime_seconds: int | None = None
-    load_avg: list[float] | None = None
     platform: str | None = None
+    is_loading: bool | None = None
+    loading_model: str | None = None
 
 
 class SystemUnloadRequest(BaseModel):
@@ -373,32 +400,15 @@ class SystemActionResponse(BaseModel):
 
 @router.get("/admin/system/stats", response_model=SystemStats)
 async def admin_system_stats(admin: User = Depends(require_admin)):
-    """Sistem kaynak kullanım istatistikleri (CPU, Memory, Disk)."""
-    import asyncio
-    import httpx
+    """Ollama süreç ve LLM kaynak kullanım istatistikleri."""
+    from ..services.system_stats import gather
 
-    from ..services.system_stats import collect
-
-    # Metrikleri thread havuzunda topla (psutil/proc okumaları senkron)
-    data = await asyncio.to_thread(collect)
-
-    # Çalışan model (Ollama üzerinden kontrol)
-    running_model = None
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            r = await client.get(f"{config.OLLAMA_HOST}/api/ps")
-            if r.status_code == 200:
-                running_models = r.json().get("models", [])
-                running_model = running_models[0].get("name") if running_models else None
-    except Exception:
-        pass
-
-    return {**data, "running_model": running_model}
+    return await gather()
 
 
 @router.get("/admin/system/models")
 async def admin_system_models(admin: User = Depends(require_admin)):
-    """Ollama yüklü modeller ve VRAM kullanım durumları."""
+    """Ollama yüklü modeller ve bellek (VRAM + RAM) kullanım durumları."""
     try:
         installed = await chat.list_models()
     except Exception:
@@ -409,35 +419,46 @@ async def admin_system_models(admin: User = Depends(require_admin)):
     except Exception:
         running = []
 
-    running_map = {}
-    for r in running:
-        name = r.get("name")
-        if name:
-            running_map[name] = r
-            if ":" in name:
-                running_map[name.split(":")[0]] = r
-            else:
-                running_map[f"{name}:latest"] = r
+    def _norm(name: str | None) -> str:
+        name = (name or "").strip()
+        if name and ":" not in name.rsplit("/", 1)[-1]:
+            name += ":latest"
+        return name
+
+    running_map = {_norm(r.get("name") or r.get("model")): r for r in running}
 
     vram_total_mb = 0
     try:
         from ..services.model_tuner import detect_vram_mb
-        vram_total_mb = detect_vram_mb() or 0
+        vram_total_mb = (await asyncio.to_thread(detect_vram_mb)) or getattr(config, "GPU_VRAM_MB", 0) or 16384
     except Exception:
-        pass
+        vram_total_mb = getattr(config, "GPU_VRAM_MB", 0) or 16384
     vram_total_bytes = int(vram_total_mb * 1024 * 1024)
 
     out = []
     for m in installed:
-        name = m.get("name", "")
-        run_info = running_map.get(name) or running_map.get(f"{name}:latest") or running_map.get(name.split(":")[0])
+        raw_name = m.get("name", "")
+        norm_name = _norm(raw_name)
+        run_info = running_map.get(norm_name)
+
+        is_loaded = run_info is not None
         vram_used = run_info.get("size_vram", 0) if run_info else 0
+        tot_size = run_info.get("size", 0) if run_info else m.get("size", 0)
+        ram_used = max(0, tot_size - vram_used) if is_loaded else 0
+
         out.append({
-            "name": name,
+            "name": raw_name,
             "size": m.get("size", 0),
+            "size_gb": round(m.get("size", 0) / (1024 ** 3), 2),
             "vram_used": vram_used,
+            "vram_used_mb": round(vram_used / (1024 * 1024), 1),
+            "vram_used_gb": round(vram_used / (1024 ** 3), 2),
+            "ram_used": ram_used,
+            "ram_used_mb": round(ram_used / (1024 * 1024), 1),
+            "ram_used_gb": round(ram_used / (1024 ** 3), 2),
             "vram_total": vram_total_bytes,
-            "is_loading": False,
+            "is_loaded": is_loaded,
+            "expires_at": run_info.get("expires_at") if run_info else None,
         })
     return out
 
@@ -448,23 +469,42 @@ async def admin_system_unload(body: SystemUnloadRequest, admin: User = Depends(r
     import asyncio
     import httpx
     from ..services import model_gate
+
+    model_name = body.model.strip()
+    from ..services import strata
+    if strata.is_strata(model_name):
+        if model_gate.strata_busy():
+            return {"ok": False, "note": "Strata şu an kullanımda; iş bitince tekrar deneyin."}
+        try:
+            await strata.unload(model_name)
+            chat.invalidate_models_cache()
+            return {"ok": True, "note": f"'{model_name}' (Strata) bellekten çıkarıldı; sunucu açık, sonraki istekte yeniden yüklenir."}
+        except Exception as e:
+            return {"ok": False, "note": f"Hata: {e}"}
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
-            await model_gate._unload(client, body.model)
-            # Ollama boşaltmayı arka planda yapar; panel yenilendiğinde model
-            # hâlâ listede görünmesin diye düşene kadar kısa süre bekle.
-            target = model_gate._norm(body.model)
-            for _ in range(20):
+            await model_gate._unload(client, model_name)
+            norm = model_gate._norm(model_name)
+            if norm != model_name:
+                await model_gate._unload(client, norm)
+
+            for _ in range(25):
                 loaded = await model_gate._loaded_models(client)
-                if loaded is None or target not in {model_gate._norm(n) for n in loaded}:
-                    return {"ok": True}
-                await asyncio.sleep(0.5)
-        busy = model_gate._norm(body.model) in model_gate.stats()["api_models"]
-        return {"ok": False, "note": "Model şu an bir istek tarafından kullanılıyor; istek bitince boşalacak."
-                if busy else "Model 10 sn içinde bellekten düşmedi; biraz sonra tekrar deneyin."}
+                if loaded is None or (model_name not in loaded and norm not in {model_gate._norm(n) for n in loaded}):
+                    chat.invalidate_models_cache()
+                    return {"ok": True, "note": f"'{model_name}' modeli bellekten başarıyla çıkarıldı."}
+                await asyncio.sleep(0.4)
+
+        chat.invalidate_models_cache()
+        busy = model_gate._norm(model_name) in model_gate.stats()["api_models"]
+        return {
+            "ok": True,
+            "note": "Model boşaltma isteği iletildi." if not busy else "Model şu an kullanımda; istek bitince boşalacak.",
+        }
     except Exception as e:
-        log.warning("Model boşaltılamadı: %s - %s", body.model, e)
-        return {"ok": False, "note": str(e)}
+        chat.invalidate_models_cache()
+        log.warning("Model boşaltılamadı: %s - %s", model_name, e)
+        return {"ok": False, "note": f"Hata: {e}"}
 
 
 class BenchmarkRequest(BaseModel):
@@ -480,6 +520,69 @@ _BENCH_PROMPT = (
 )
 
 
+async def _strata_benchmark(body: BenchmarkRequest) -> dict:
+    """Strata modeli hız testi. Kapıdan geçer (Ollama boşaltılır, Strata modeli gerekirse
+    yüklenir — bu süre load_s olarak raporlanır); hızlar Strata'nın kendi
+    'timings' sayaçlarındandır. Düşünme kapalı: num_predict tokenın tamamı yanıta gider."""
+    import time
+    import httpx
+    from ..services import model_gate, strata
+
+    was_up = await strata.is_loaded(body.model)
+    req = {"model": strata._key(body.model), "stream": False, "max_tokens": body.num_predict,
+           "temperature": 0, "seed": 42,
+           "chat_template_kwargs": {"enable_thinking": False},
+           "messages": [{"role": "user", "content": _BENCH_PROMPT}]}
+    t_gate = time.perf_counter()
+    try:
+        async with model_gate.internal(body.model):
+            load_s = time.perf_counter() - t_gate
+            async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=900.0)) as client:
+                t0 = time.perf_counter()
+                r = await client.post(f"{strata.base_url(body.model)}/v1/chat/completions",
+                                      json=req, headers=strata.headers(body.model))
+                wall = time.perf_counter() - t0
+            if r.status_code != 200:
+                return {"model": body.model, "ok": False,
+                        "note": f"Strata hatası {r.status_code}: {r.text[:200]}"}
+            d = r.json()
+            if body.unload_after:
+                await strata.unload(body.model)
+                chat.invalidate_models_cache()
+    except strata.StrataError as e:
+        return {"model": body.model, "ok": False, "note": str(e)}
+    except httpx.TimeoutException:
+        return {"model": body.model, "ok": False, "note": "Zaman aşımı (15 dk)."}
+    finally:
+        strata.touch()
+
+    tm = d.get("timings") or {}
+    usage = d.get("usage") or {}
+    ev_n = tm.get("predicted_n") or usage.get("completion_tokens", 0)
+    pe_n = tm.get("prompt_n") or usage.get("prompt_tokens", 0)
+    gen = tm.get("predicted_per_second")
+    if gen is None and tm.get("predicted_ms"):
+        gen = ev_n / (tm["predicted_ms"] / 1000)
+    pp = tm.get("prompt_per_second")
+    if pp is None and tm.get("prompt_ms"):
+        pp = pe_n / (tm["prompt_ms"] / 1000)
+    return {
+        "model": body.model,
+        "ok": True,
+        "engine": "strata",
+        "gen_tps": round(gen, 1) if gen else None,
+        "prompt_tps": round(pp, 1) if pp else None,
+        "eval_count": ev_n,
+        "prompt_eval_count": pe_n,
+        "load_s": 0.0 if was_up else round(load_s, 2),
+        "total_s": round(wall, 2),
+        "num_ctx": config.STRATA_NUM_CTX,
+        "num_gpu": None,
+        "gpu_pct": None,
+        "note": "Strata modeli zaten yüklüydü" if was_up else "Strata modeli yüklendi (yükleme süresi dahil)",
+    }
+
+
 @router.post("/admin/benchmark")
 async def admin_benchmark(body: BenchmarkRequest, admin: User = Depends(require_admin),
                           db: AsyncSession = Depends(get_session)):
@@ -490,8 +593,11 @@ async def admin_benchmark(body: BenchmarkRequest, admin: User = Depends(require_
     """
     import time
     import httpx
-    from ..services import model_gate
+    from ..services import model_gate, strata
     from ..services.model_tuner import model_overrides
+
+    if strata.is_strata(body.model):
+        return await _strata_benchmark(body)
 
     host = config.OLLAMA_HOST
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, read=900.0)) as client:
@@ -557,22 +663,50 @@ async def admin_benchmark(body: BenchmarkRequest, admin: User = Depends(require_
 
 @router.post("/admin/system/reload", response_model=SystemActionResponse)
 async def admin_system_reload(body: SystemReloadRequest, admin: User = Depends(require_admin)):
-    """Modeli yeniden yükle / belleğe getir."""
+    """Modeli belleğe yükle (büyük modeller dahil, 300s zaman aşımı)."""
     import httpx
+    from ..services.system_stats import set_model_loading
+    from ..services import model_gate
+
+    model_name = body.model.strip()
+    set_model_loading(model_name)
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            # Modelin varlığını kontrol et
-            r = await client.get(f"{config.OLLAMA_HOST}/api/tags")
+        async with httpx.AsyncClient(timeout=300.0) as client:
+            # 1. Bellek taşmasını önlemek için önceki farklı çalışan modelleri boşalt
+            try:
+                loaded = await model_gate._loaded_models(client)
+                if loaded:
+                    target_norm = model_gate._norm(model_name)
+                    for n in loaded:
+                        if model_gate._norm(n) != target_norm:
+                            log.info("Yeni model öncesi bellek boşaltılıyor: %s", n)
+                            await model_gate._unload(client, n)
+            except Exception as e:
+                log.warning("Önceki modeller boşaltılırken hata: %s", e)
+
+            # 2. Modeli preload et (keep_alive: -1 ile süresiz tut)
+            # Ollama resmi preload: prompt="" ve stream=False
+            payload = {"model": model_name, "prompt": "", "keep_alive": -1, "stream": False}
+            r = await client.post(f"{config.OLLAMA_HOST}/api/generate", json=payload)
+            if r.status_code != 200:
+                # Embedding modelleri generate kabul etmeyebilir, embed uç noktasını dene
+                r = await client.post(
+                    f"{config.OLLAMA_HOST}/api/embed",
+                    json={"model": model_name, "input": "", "keep_alive": -1},
+                )
+
+            chat.invalidate_models_cache()
+
             if r.status_code == 200:
-                models = [m.get("name") for m in r.json().get("models", []) if m.get("name")]
-                if body.model not in models and f"{body.model}:latest" not in models:
-                    return {"ok": False, "note": "Model bulunamadı"}
-            # Modeli yuklemeye çalış (keep_alive ile)
-            r = await client.post(
-                f"{config.OLLAMA_HOST}/api/generate",
-                json={"model": body.model, "keep_alive": "2m"}
-            )
-            return {"ok": r.status_code == 200}
+                return {"ok": True, "note": f"'{model_name}' başarıyla belleğe yüklendi."}
+            else:
+                return {"ok": False, "note": f"Ollama yükleme hatası ({r.status_code}): {r.text[:150]}"}
+    except httpx.TimeoutException:
+        chat.invalidate_models_cache()
+        return {"ok": False, "note": f"'{model_name}' yüklenirken zaman aşımı oluştu (5 dakika)."}
     except Exception as e:
-        log.warning("Model yeniden yükleme hatası: %s - %s", body.model, e)
-        return {"ok": False, "note": str(e)}
+        chat.invalidate_models_cache()
+        log.warning("Model yeniden yükleme hatası: %s - %s", model_name, e)
+        return {"ok": False, "note": f"Hata: {e}"}
+    finally:
+        set_model_loading(None)

@@ -11,14 +11,35 @@ export interface StatusMessageProps {
   subtext?: string
 }
 
-const config = {
-  thinking: { color: '#8b5cf6', bgColor: 'rgba(139,92,246,0.05)' },
-  uploading: { color: '#3b82f6', bgColor: 'rgba(59,130,246,0.05)' },
-  processing: { color: '#3b82f6', bgColor: 'rgba(59,130,246,0.05)' },
-  searching: { color: '#f59e0b', bgColor: 'rgba(245,158,11,0.05)' },
-  summarizing: { color: '#10b981', bgColor: 'rgba(16,185,129,0.05)' },
-  success: { color: '#10b981', bgColor: 'rgba(16,185,129,0.05)' },
-  error: { color: '#ef4444', bgColor: 'rgba(239,68,68,0.05)' },
+const config: Record<StatusType, { color: string; bgColor: string }> = {
+  thinking: {
+    color: 'var(--accent)',
+    bgColor: 'color-mix(in srgb, var(--accent) 10%, var(--surface))',
+  },
+  uploading: {
+    color: 'var(--info)',
+    bgColor: 'color-mix(in srgb, var(--info) 10%, var(--surface))',
+  },
+  processing: {
+    color: 'var(--info)',
+    bgColor: 'color-mix(in srgb, var(--info) 10%, var(--surface))',
+  },
+  searching: {
+    color: 'var(--warning)',
+    bgColor: 'color-mix(in srgb, var(--warning) 10%, var(--surface))',
+  },
+  summarizing: {
+    color: 'var(--success)',
+    bgColor: 'color-mix(in srgb, var(--success) 10%, var(--surface))',
+  },
+  success: {
+    color: 'var(--success)',
+    bgColor: 'color-mix(in srgb, var(--success) 10%, var(--surface))',
+  },
+  error: {
+    color: 'var(--error)',
+    bgColor: 'color-mix(in srgb, var(--error) 10%, var(--surface))',
+  },
 }
 
 export default function StatusMessage({ type, message, progress, subtext }: StatusMessageProps) {
@@ -41,24 +62,25 @@ export default function StatusMessage({ type, message, progress, subtext }: Stat
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
-      className="flex gap-3 max-w-3xl mx-auto w-full my-2"
+      className="flex gap-3 w-full my-2"
     >
       {/* Align with messages avatar spacing */}
-      <div className="shrink-0 w-7" />
-      
-      <div 
+      <div className="shrink-0 w-8" />
+
+      <div
         className="flex items-center gap-3 px-3 py-2 rounded-lg relative overflow-hidden"
-        style={{ 
+        style={{
           background: c.bgColor,
+          border: '1px solid var(--border)',
           borderLeft: `3px solid ${c.color}`,
-          maxWidth: '60%'
+          maxWidth: '60%',
         }}
       >
         {/* Progress bar background for uploading */}
         {type === 'uploading' && progress !== undefined && (
-          <div 
+          <div
             className="absolute left-0 bottom-0 top-0 opacity-10 transition-all duration-300 ease-out"
-            style={{ background: c.color, width: `${progress}%` }} 
+            style={{ background: c.color, width: `${progress}%` }}
           />
         )}
 
@@ -66,11 +88,14 @@ export default function StatusMessage({ type, message, progress, subtext }: Stat
         <div className="shrink-0 flex items-center justify-center relative z-10" style={{ color: c.color }}>
           {type === 'thinking' && (
             <div className="flex gap-1 h-4 items-center px-1">
-              {[0,1,2].map((i) => (
-                <motion.span key={i} animate={{ y: [0, -4, 0] }}
-                  transition={{ duration: 0.6, delay: i*0.15, repeat: Infinity }}
+              {[0, 1, 2].map((i) => (
+                <motion.span
+                  key={i}
+                  animate={{ y: [0, -4, 0] }}
+                  transition={{ duration: 0.6, delay: i * 0.15, repeat: Infinity }}
                   className="w-1.5 h-1.5 rounded-full inline-block"
-                  style={{ background: c.color }} />
+                  style={{ background: c.color }}
+                />
               ))}
             </div>
           )}
@@ -80,7 +105,7 @@ export default function StatusMessage({ type, message, progress, subtext }: Stat
             </motion.div>
           )}
           {type === 'processing' && (
-            <motion.div animate={{ rotate: 360 }} transition={{ duration: 1, repeat: Infinity, ease: "linear" }}>
+            <motion.div animate={{ rotate: 360 }} transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}>
               <Loader2 size={16} />
             </motion.div>
           )}
@@ -90,12 +115,16 @@ export default function StatusMessage({ type, message, progress, subtext }: Stat
             </motion.div>
           )}
           {type === 'summarizing' && (
-            <motion.div animate={{ rotate: 360 }} transition={{ duration: 2, repeat: Infinity, ease: "linear" }}>
+            <motion.div animate={{ rotate: 360 }} transition={{ duration: 2, repeat: Infinity, ease: 'linear' }}>
               <Sparkles size={16} />
             </motion.div>
           )}
           {type === 'success' && (
-            <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 300, damping: 20 }}>
+            <motion.div
+              initial={{ scale: 0 }}
+              animate={{ scale: 1 }}
+              transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+            >
               <CheckCircle2 size={16} />
             </motion.div>
           )}
@@ -104,7 +133,7 @@ export default function StatusMessage({ type, message, progress, subtext }: Stat
 
         {/* Text content */}
         <div className="flex flex-col relative z-10 min-w-0">
-          <span 
+          <span
             className={`text-[13px] font-medium truncate ${type === 'thinking' ? 'italic' : ''}`}
             style={{ color: c.color }}
           >

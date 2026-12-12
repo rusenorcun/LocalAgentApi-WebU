@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Eye, EyeOff } from 'lucide-react'
 import { changePassword } from '../../api/auth'
+import { toast } from '../../components/ui/Feedback'
 
 // Şifre değiştir. /settings/password
 export default function PasswordTab() {
@@ -18,46 +19,95 @@ export default function PasswordTab() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setErr('')
-    if (newPw !== confirmPw) { setErr(t('settings.passwordMismatch')); return }
-    if (newPw.length < 8) { setErr(t('settings.passwordTooShort')); return }
+    if (newPw !== confirmPw) {
+      setErr(t('settings.passwordMismatch'))
+      return
+    }
+    if (newPw.length < 8) {
+      setErr(t('settings.passwordTooShort'))
+      return
+    }
     setLoading(true)
     try {
       await changePassword(currentPw, newPw)
-      setOk(true); setCurrentPw(''); setNewPw(''); setConfirmPw('')
+      setOk(true)
+      setCurrentPw('')
+      setNewPw('')
+      setConfirmPw('')
+      toast(t('settings.passwordChanged', 'Şifre değiştirildi'), 'success')
       setTimeout(() => setOk(false), 2500)
     } catch (e: any) {
-      setErr(e.response?.data?.detail || t('errors.unknown'))
-    } finally { setLoading(false) }
+      const msg = e.response?.data?.detail || t('errors.unknown')
+      setErr(msg)
+      toast(msg, 'error')
+    } finally {
+      setLoading(false)
+    }
   }
 
-  const inputCls = 'w-full text-sm px-3 py-2 rounded-lg outline-none'
-  const inputStyle = { background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)' } as const
-
   return (
-    <div className="max-w-md">
-      <h1 className="text-xl font-bold mb-4" style={{ color: 'var(--text)' }}>{t('settings.changePassword')}</h1>
-      <form onSubmit={submit} className="space-y-2.5">
+    <div className="pm-card p-5 w-full">
+      <h1 className="text-lg font-semibold mb-4" style={{ color: 'var(--text)' }}>
+        {t('settings.changePassword')}
+      </h1>
+      <form onSubmit={submit} className="space-y-3 max-w-md">
         <div className="relative">
-          <input type={showCurrent ? 'text' : 'password'} value={currentPw} onChange={(e) => setCurrentPw(e.target.value)}
-            placeholder={t('settings.currentPassword')} required className={inputCls + ' pr-9'} style={inputStyle} />
-          <button type="button" onClick={() => setShowCurrent(v => !v)} className="absolute right-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }}>
+          <input
+            type={showCurrent ? 'text' : 'password'}
+            value={currentPw}
+            onChange={(e) => setCurrentPw(e.target.value)}
+            placeholder={t('settings.currentPassword')}
+            required
+            className="pm-input pr-9"
+          />
+          <button
+            type="button"
+            onClick={() => setShowCurrent((v) => !v)}
+            aria-label="Mevcut şifreyi göster/gizle"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1"
+            style={{ color: 'var(--text-3)', background: 'none', border: 'none', cursor: 'pointer' }}
+          >
             {showCurrent ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
         </div>
         <div className="relative">
-          <input type={showNew ? 'text' : 'password'} value={newPw} onChange={(e) => setNewPw(e.target.value)}
-            placeholder={t('settings.newPassword')} required className={inputCls + ' pr-9'} style={inputStyle} />
-          <button type="button" onClick={() => setShowNew(v => !v)} className="absolute right-2.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-3)' }}>
+          <input
+            type={showNew ? 'text' : 'password'}
+            value={newPw}
+            onChange={(e) => setNewPw(e.target.value)}
+            placeholder={t('settings.newPassword')}
+            required
+            className="pm-input pr-9"
+          />
+          <button
+            type="button"
+            onClick={() => setShowNew((v) => !v)}
+            aria-label="Yeni şifreyi göster/gizle"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1"
+            style={{ color: 'var(--text-3)', background: 'none', border: 'none', cursor: 'pointer' }}
+          >
             {showNew ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
         </div>
-        <input type="password" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)}
-          placeholder={t('settings.confirmPassword')} required className={inputCls} style={inputStyle} />
-        {err && <p className="text-xs" style={{ color: 'var(--error)' }}>{err}</p>}
-        {ok && <p className="text-xs" style={{ color: 'var(--success, #10b981)' }}>{t('settings.passwordChanged')}</p>}
-        <button type="submit" disabled={loading}
-          className="px-4 py-2 rounded-lg text-sm font-medium transition-opacity disabled:opacity-60 hover:opacity-90"
-          style={{ background: 'var(--grad)', color: '#fff' }}>
+        <input
+          type="password"
+          value={confirmPw}
+          onChange={(e) => setConfirmPw(e.target.value)}
+          placeholder={t('settings.confirmPassword')}
+          required
+          className="pm-input"
+        />
+        {err && (
+          <p className="text-xs m-0" style={{ color: 'var(--error)' }}>
+            {err}
+          </p>
+        )}
+        {ok && (
+          <p className="text-xs m-0" style={{ color: 'var(--success)' }}>
+            {t('settings.passwordChanged')}
+          </p>
+        )}
+        <button type="submit" disabled={loading} className="pm-btn-primary px-4 py-2 text-sm">
           {loading ? '…' : t('settings.save')}
         </button>
       </form>

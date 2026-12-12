@@ -13,7 +13,8 @@ import logging
 from typing import Optional
 
 from .. import chat, config
-from ..database import Chat, Message, ModelCatalog, async_session_maker
+from ..database import Chat, Message, ModelCatalog, User, async_session_maker
+from ..tools.context import tool_context
 from ..queue_manager import queue
 from ..services.text_utils import estimate_tokens as _estimate_tokens
 from ..services.text_utils import derive_title as _derive_title
@@ -53,6 +54,17 @@ class _LiveTee:
 def _now():
     from datetime import datetime, timezone
     return datetime.now(timezone.utc)
+
+
+_IMAGE_PLACEHOLDER = "Görsel hazırlanıyor."
+
+
+def _final_text(text: str | None, turn_images: list) -> str:
+    """Gorsel karti olan turda metin bossa bile asistan mesaji kaydedilsin diye
+    kisa bir yer tutucu dondurur; gorsel yoksa metni oldugu gibi birakir."""
+    if turn_images and not (text or "").strip():
+        return _IMAGE_PLACEHOLDER
+    return text or ""
 
 
 _TOOL_CTX_MARKS = ("[Araç ", "[WEB ARAMA SONUÇLARI", "[GÖRSEL OKUMA")
@@ -131,6 +143,7 @@ async def run_generation(
     is_first_turn: bool,
     compaction_history: dict,
     chat_snapshot: dict,      # chat_dict: mesaj penceresi (kompaktlama öncesi)
+    edit_source_path: Optional[str] = None,  # bu mesaja eklenen fotoğraf (edit_image kaynağı)
 ) -> None:
     """Arka planda AI yanıtı üret ve DB'ye kaydet.
 
@@ -208,7 +221,16 @@ async def run_generation(
             )
             all_messages = _ap(list(all_msgs_res.scalars().all()))
 
-            gen_messages = list(chat_snapshot["messages"])
+            # Ozetlenen onek modele gitmez (yerine sohbet ozeti gider). Imleç
+            # burada uygulanir: asagida basa persona/sistem promptu eklenince
+            # indeksler kayar, build_window'a summarized_count=0 verilir.
+            _hist = chat_snapshot["messages"]
+            _sc = chat_snapshot.get("summarized_count", 0) or 0
+            if 0 < _sc <= len(_hist):
+                _head = [_hist[0]] if _hist[0]["role"] == "system" else []
+                gen_messages = _head + list(_hist[max(_sc, len(_head)):])
+            else:
+                gen_messages = list(_hist)
             # Onceki turlarin buyuk arac/web ciktilari pencereyi sisirmesin:
             # yalniz en yeni birkaç tanesi tam metin kalir.
             _prune_stale_tool_context(gen_messages)
@@ -237,10 +259,29 @@ async def run_generation(
                 _, _to_sum = _windowing.overflow_messages(compaction_history)
                 _needs_compaction = bool(_to_sum)
 
-            # ── 1b) Sistem promptları ───────────────────────────────────────
+            # ── 1b) Sistem promptları (öncelik: persona -> proje -> sohbet) ──
+            proj_prompts: list[str] = []
+            try:
+                from ..database import Project, ProjectChat
+                _prows = (await db.execute(
+                    select(Project.name, Project.system_prompt)
+                    .join(ProjectChat, ProjectChat.project_id == Project.id)
+                    .where(ProjectChat.chat_id == chat_id)
+                )).all()
+                for _pname, _psp in _prows:
+                    if _psp and _psp.strip():
+                        proj_prompts.append(f"[Proje: {_pname}]\n{_psp.strip()}")
+            except Exception:
+                pass
+
             if c.system_prompt and c.system_prompt.strip():
                 gen_messages = [
                     {"role": "system", "content": c.system_prompt.strip(),
+                     "tokens": 0, "attachments": []},
+                ] + gen_messages
+            for _pp in reversed(proj_prompts):
+                gen_messages = [
+                    {"role": "system", "content": _pp,
                      "tokens": 0, "attachments": []},
                 ] + gen_messages
             if user_persona and user_persona.strip():
@@ -314,11 +355,7 @@ async def run_generation(
                         }
                         for it in _items
                     ]
-                    final_ctx = (
-                        "[WEB ARAMA SONUÇLARI — aşağıdaki güncel bilgiyi kullanarak "
-                        "kullanıcının sorusunu kaynak numaralarıyla ([1],[2]) yanıtla]\n"
-                        + _web_search.build_context(_query, _items)
-                    )
+                    final_ctx = _web_search.build_context(_query, _items)
                     if gen_messages and gen_messages[-1]["role"] == "user":
                         gen_messages[-1] = {
                             **gen_messages[-1],
@@ -392,19 +429,17 @@ async def run_generation(
                         "message": "Seçili model görsel desteklemiyor — ekli görseller yok sayıldı",
                     })
 
-            # ── 3b) Plan→Code delege ────────────────────────────────────────
-            if config.CODER_ENABLED and model_to_use != config.CODER_MODEL:
-                gen_messages = [
-                    {"role": "system", "content": chat.DELEGATE_SYS,
-                     "tokens": 0, "attachments": []},
-                ] + gen_messages
-
             # ── 4) Üretim ───────────────────────────────────────────────────
             if images:
                 await event_q.put({
                     "type": "status", "status": "processing",
                     "message": "Görsel(ler) modele iletiliyor",
                 })
+
+            # Gorsel araci yalniz yetkili kullaniciya sunulur (commit'ten ONCE oku).
+            from ..services.image_perms import can_generate as _can_gen_img
+            _owner = await db.get(User, c.user_id)
+            _img_ok = bool(config.IMAGE_GEN_ENABLED and _owner and _can_gen_img(_owner))
 
             # Uzun üretim boyunca DB transaction'ı AÇIK tutma: tüm okumalar
             # bitti — commit ile okuma transaction'ını kapat. (expire_on_commit
@@ -415,22 +450,29 @@ async def run_generation(
 
             gen_chat = {
                 "id": c.id, "model": model_to_use, "title": c.title,
-                "summary": c.summary or "", "summarized_count": c.summarized_count,
+                "summary": chat_snapshot.get("summary", ""), "summarized_count": 0,
                 "messages": gen_messages,
             }
 
             tool_payloads = None
             if tool_mode:
-                from ..tools import ollama_tools_payload
+                from ..tools import REGISTRY as _REG, ollama_tools_payload
+                # Yetkisiz kullaniciya gorsel araclari hic sunulmaz (iki dalda da).
+                _allowed = None if _img_ok else [
+                    n for n in _REG if n not in ("generate_image", "edit_image")]
                 if use_web:
                     # 🌟 Buton acik: yalniz web_search sunulur (odakli, ucuz
                     # arac seti) + "once ara" ipucu. Sorguyu model secer.
                     tool_payloads = ollama_tools_payload(["web_search"])
                     if not tool_payloads:
-                        tool_payloads = ollama_tools_payload()
+                        tool_payloads = ollama_tools_payload(_allowed)
                 else:
-                    tool_payloads = ollama_tools_payload()
+                    tool_payloads = ollama_tools_payload(_allowed)
 
+            # Arac baglami: gorev (task) olusmadan ONCE set edilir; cancellable_stream
+            # her adimi ensure_future ile kopya baglamda calistirir.
+            tool_context.set({"user_id": c.user_id, "chat_id": chat_id,
+                              "attached_image_path": edit_source_path})
             _gen = (
                 chat.run_agent_turn(
                     gen_chat, images=images, gen_options=gen_options or None,
@@ -443,6 +485,7 @@ async def run_generation(
 
             done_event = None
             tool_events: list = []
+            turn_images: list = []
             stopped = False
             # Kismi cikti tamponlari — durdurulursa o ana kadarki metin kaydedilir
             partial_text: list[str] = []
@@ -462,6 +505,7 @@ async def run_generation(
                     await event_q.put(ev)
                 elif et == "tool_call":
                     tool_events.append(ev)
+                    turn_images += ev.get("gen_images") or []
                     await event_q.put({"type": "tool", "name": ev.get("name")})
                     _srcs = ev.get("sources") or []
                     turn_sources += [
@@ -481,7 +525,7 @@ async def run_generation(
                 # kaydedilsin (baglanti kopmasi dayanikliligiyla ayni davranis).
                 _pt = "".join(partial_text).strip()
                 _pth = "".join(partial_thinking)
-                if not _pt:
+                if not _pt and not turn_images:
                     # Gorunur icerik uretilmemisti — kaydedilecek bir sey yok
                     await event_q.put({
                         "type": "done",
@@ -490,6 +534,8 @@ async def run_generation(
                         "title": c.title,
                     })
                     return
+                # Gorsel karti varsa metin bos olsa da mesaj kaydedilir (yer tutucu)
+                _pt = _final_text(_pt, turn_images)
                 done_event = {
                     "type": "done",
                     "content": _pt,
@@ -505,73 +551,11 @@ async def run_generation(
                 return
 
             ai_content: str = done_event["content"]
+            # Arac sonrasi bos yanit ama gorsel karti varsa yer tutucuyla kaydet
+            ai_content = _final_text(ai_content, turn_images)
             ai_tokens: int = done_event.get(
                 "completion_tokens", _estimate_tokens(ai_content)
             )
-            coder_used = model_to_use
-
-            # ── Plan→Code delege: [CODE] varsa koder modeli devreye girer ──
-            # (kullanici durdurduysa yeni bir uretim BASLATMA)
-            if config.CODER_ENABLED and model_to_use != config.CODER_MODEL and not stopped:
-                cr = chat.extract_code_request(ai_content)
-                if cr:
-                    plan, spec = cr
-                    await event_q.put({
-                        "type": "status", "status": "processing",
-                        "message": "Kod uzmanı (coder) çağrılıyor",
-                    })
-                    sep = "\n\n---\n\n"
-                    await event_q.put({"type": "delta", "text": sep})
-                    coder_chat = {
-                        "id": c.id, "model": config.CODER_MODEL, "title": c.title,
-                        "summary": "", "summarized_count": 0,
-                        "messages": [
-                            {"role": "system", "content": chat.CODER_SYS},
-                            {
-                                "role": "user",
-                                "content": (
-                                    f"Kullanıcı isteği:\n{content}\n\n"
-                                    f"Plan:\n{plan}\n\nYazılacak:\n{spec}"
-                                ),
-                            },
-                        ],
-                    }
-                    coder_text = ""
-                    # Koder modeline de katalog ayarlarini uygula (num_ctx/num_gpu)
-                    coder_opts: dict = {}
-                    try:
-                        from .model_tuner import model_overrides as _coder_mo
-                        _cc_ctx, _cc_gpu = await _coder_mo(db, config.CODER_MODEL)
-                        if _cc_ctx:
-                            coder_opts["num_ctx"] = _cc_ctx
-                        if _cc_gpu:
-                            coder_opts["num_gpu"] = _cc_gpu
-                    except Exception:
-                        pass
-                    try:
-                        async for cev in cancellable_stream(
-                                chat.stream_chat(coder_chat, gen_options=coder_opts or None,
-                                                companion_of=model_to_use),
-                                cancel_event):
-                            if cev is None:      # koder uretimi sirasinda durduruldu
-                                stopped = True
-                                break
-                            if cev["type"] == "delta":
-                                coder_text += cev["text"]
-                                await event_q.put(cev)
-                            elif cev["type"] == "thinking_delta":
-                                await event_q.put(cev)
-                    except chat.OllamaError as e:
-                        err = f"\n[Kod modeli hatası: {e}]"
-                        coder_text += err
-                        await event_q.put({"type": "delta", "text": err})
-                    plan_clean = (
-                        plan or ai_content.split(chat.CODE_MARKER)[0].strip()
-                    )
-                    ai_content = (plan_clean + sep + coder_text).strip()
-                    ai_tokens = _estimate_tokens(ai_content)
-                    coder_used = config.CODER_MODEL
-
             # Boş yanıt koruması
             if not (ai_content or "").strip():
                 await event_q.put({
@@ -631,11 +615,18 @@ async def run_generation(
             # ── Asistan mesajını kaydet ──────────────────────────────────────
             ai_msg = Message(
                 chat_id=chat_id, role="assistant",
-                content=ai_content, tokens=ai_tokens, model=coder_used,
+                content=ai_content, tokens=ai_tokens, model=model_to_use,
                 sources_json=(
                     json.dumps(turn_sources, ensure_ascii=False) if turn_sources else None
                 ),
+                attachments_json=(
+                    json.dumps([{"type": "generated_image", "job_id": x["job_id"],
+                                 "name": x.get("title") or "Görsel"} for x in turn_images],
+                               ensure_ascii=False)
+                    if turn_images else None
+                ),
                 thinking=(done_event.get("thinking") or None),
+                eval_ms=done_event.get("eval_ms"),
                 parent_id=_last_id, active=True,
             )
             db.add(ai_msg)
@@ -648,6 +639,8 @@ async def run_generation(
                 "token_count": c.token_count,
                 "max_tokens": config.MAX_CHAT_TOKENS,
                 "title": c.title,
+                "eval_ms": done_event.get("eval_ms"),
+                "completion_tokens": ai_tokens,
             })
 
             # ── 5) Ertelenmiş kompaktlama — kullanıcı yanıtını ALDIKTAN sonra ──

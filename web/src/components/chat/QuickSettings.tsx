@@ -1,10 +1,29 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { RotateCcw, AlertTriangle } from 'lucide-react'
-import ModelSelector from './ModelSelector'
 import { useUIStore, DEFAULT_GEN_PARAMS, type GenParams } from '../../store/uiStore'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getChat, patchChat } from '../../api/chats'
+import { listPrompts, markPromptUsed } from '../../api/prompts'
+import { toast } from '../ui/Feedback'
+
+const BUILTIN_PERSONAS = [
+  {
+    id: 'coder',
+    title: 'Kıdemli Yazılımcı',
+    content: 'Kıdemli bir yazılım mühendisi gibi davran. Temiz, güvenli, test edilebilir kod örnekleri ver; gereksiz giriş/çıkış cümlelerinden kaçın.',
+  },
+  {
+    id: 'editor',
+    title: 'Akademik Editör',
+    content: 'Metinleri net, akıcı ve mantıksal tutarlılığı yüksek şekilde düzenle. Argümanları güçlendir ve gereksiz tekrarları ayıkla.',
+  },
+  {
+    id: 'concise',
+    title: 'Öz & Net',
+    content: 'Kısa, doğrudan ve madde işaretli yanıtlar ver. Yalnızca sorulana odaklan.',
+  },
+]
 
 interface Props {
   chatId?: string
@@ -66,82 +85,107 @@ export function isGenParamsModified(p: GenParams) {
     p.top_p !== DEFAULT_GEN_PARAMS.top_p
 }
 
-/**
- * Sohbet ayarları — artık kendi açılır kutusu yok; sağdaki araç panelinin
- * (ToolsPanel) "Ayarlar" sekmesi olarak gömülü çalışır. Böylece mobilde
- * ekrandan taşan küçük popover yerine tek bir sağ panel var.
- */
 export default function QuickSettings({ chatId }: Props) {
   const { t } = useTranslation()
   const genParams = useUIStore((s) => s.genParams)
   const setGenParams = useUIStore((s) => s.setGenParams)
   const resetGenParams = useUIStore((s) => s.resetGenParams)
-  const captionModel = useUIStore((s) => s.captionModel)
-  const setCaptionModel = useUIStore((s) => s.setCaptionModel)
 
-  // Sohbete özel persona / sistem promptu
   const qc = useQueryClient()
   const { data: chatData } = useQuery({
     queryKey: ['chat', chatId],
     queryFn: () => getChat(chatId!).then((r) => r.data),
     enabled: !!chatId,
   })
+  const { data: promptsData } = useQuery({
+    queryKey: ['prompts'],
+    queryFn: () => listPrompts().then((r) => r.data.prompts),
+    enabled: !!chatId,
+  })
+  const customPersonas = (promptsData ?? []).filter((p) => p.is_system)
   const [persona, setPersona] = useState('')
   useEffect(() => { setPersona(chatData?.system_prompt || '') }, [chatData?.system_prompt, chatId])
-  const savePersona = async () => {
-    if (!chatId || persona === (chatData?.system_prompt || '')) return
-    try { await patchChat(chatId, { system_prompt: persona }) } catch { /* sessiz */ }
-    qc.invalidateQueries({ queryKey: ['chat', chatId] })
+  const savePersona = async (nextVal?: string) => {
+    const val = nextVal !== undefined ? nextVal : persona
+    if (!chatId || val === (chatData?.system_prompt || '')) return
+    try {
+      await patchChat(chatId, { system_prompt: val })
+      qc.invalidateQueries({ queryKey: ['chat', chatId] })
+      toast(t('settings.saved', 'Kaydedildi'), 'success')
+    } catch (err: any) {
+      toast(err?.response?.data?.detail || err?.message || t('errors.serverError'), 'error')
+    }
   }
 
   const isModified = isGenParamsModified(genParams)
 
   return (
     <div className="p-4 space-y-4">
-
       {chatId && (
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wider mb-1.5"
-            style={{ color: 'var(--text-3)' }}>{t('chat.quickSettings.persona')}</p>
+          <p className="pm-kicker mb-1.5">
+            {t('chat.quickSettings.persona')}
+          </p>
+          <div className="flex flex-wrap gap-1 mb-2">
+            {BUILTIN_PERSONAS.map((bp) => (
+              <button
+                key={bp.id}
+                type="button"
+                onClick={() => { setPersona(bp.content); savePersona(bp.content) }}
+                className="text-[10.5px] px-2 py-0.5 rounded-full transition-colors hover:bg-[var(--surface-3)]"
+                style={{
+                  background: persona.trim() === bp.content ? 'var(--accent-soft)' : 'var(--surface-2)',
+                  color: persona.trim() === bp.content ? 'var(--accent)' : 'var(--text-2)',
+                  border: '1px solid var(--border)',
+                  cursor: 'pointer',
+                }}
+              >
+                {bp.title}
+              </button>
+            ))}
+            {customPersonas.map((cp) => (
+              <button
+                key={cp.id}
+                type="button"
+                onClick={() => {
+                  setPersona(cp.content)
+                  savePersona(cp.content)
+                  markPromptUsed(cp.id).catch(() => {})
+                }}
+                className="text-[10.5px] px-2 py-0.5 rounded-full transition-colors hover:bg-[var(--surface-3)]"
+                style={{
+                  background: persona.trim() === cp.content.trim() ? 'var(--accent-soft)' : 'var(--surface-2)',
+                  color: persona.trim() === cp.content.trim() ? 'var(--accent)' : 'var(--text-2)',
+                  border: '1px solid var(--border)',
+                  cursor: 'pointer',
+                }}
+              >
+                {cp.title}
+              </button>
+            ))}
+          </div>
           <textarea
             value={persona}
             onChange={(e) => setPersona(e.target.value)}
-            onBlur={savePersona}
+            onBlur={() => savePersona()}
             rows={3}
             placeholder={t('chat.quickSettings.personaPlaceholder')}
-            className="w-full text-xs rounded-lg p-2 resize-none outline-none leading-relaxed"
-            style={{ background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)' }}
+            className="pm-input text-xs resize-none leading-relaxed"
           />
         </div>
       )}
 
-      <div>
-        <p className="text-[11px] font-semibold uppercase tracking-wider mb-1.5"
-          style={{ color: 'var(--text-3)' }}>{t('chat.quickSettings.captionModel')}</p>
-        <div className="rounded-lg p-1" style={{ background: 'var(--surface-2)' }}>
-          <ModelSelector
-            value={captionModel}
-            onChange={(m) => setCaptionModel(m)}
-            visionOnly
-            includeInternal
-            block
-          />
-        </div>
-        <p className="text-[10px] mt-1" style={{ color: 'var(--text-3)' }}>
-          {t('chat.quickSettings.captionHint')}
-        </p>
-      </div>
-
-      {/* Divider */}
       <div style={{ borderTop: '1px solid var(--border)' }} />
 
       {/* Üretim parametreleri */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <p className="text-[11px] font-semibold uppercase tracking-wider"
-            style={{ color: 'var(--text-3)' }}>{t('chat.quickSettings.genParams')}</p>
+          <p className="pm-kicker">
+            {t('chat.quickSettings.genParams')}
+          </p>
           {isModified && (
             <button
+              type="button"
               onClick={resetGenParams}
               className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg transition-colors hover:bg-[var(--surface-2)]"
               style={{ color: 'var(--text-3)' }}
@@ -159,8 +203,10 @@ export default function QuickSettings({ chatId }: Props) {
             <div key={key}>
               <div className="flex items-center justify-between mb-1">
                 <span className="text-xs" style={{ color: 'var(--text-2)' }}>{t(labelKey)}</span>
-                <span className="text-xs font-mono font-medium"
-                  style={{ color: val !== DEFAULT_GEN_PARAMS[key] ? 'var(--accent)' : 'var(--text-2)' }}>
+                <span
+                  className="text-xs font-mono font-medium"
+                  style={{ color: val !== DEFAULT_GEN_PARAMS[key] ? 'var(--accent)' : 'var(--text-2)' }}
+                >
                   {format(val)}
                 </span>
               </div>
@@ -175,8 +221,10 @@ export default function QuickSettings({ chatId }: Props) {
                 style={{ accentColor: 'var(--accent)' }}
               />
               {warning && (
-                <p className="flex items-center gap-1 text-[10px] mt-1"
-                  style={{ color: 'var(--warning, #f59e0b)' }}>
+                <p
+                  className="flex items-center gap-1 text-[10px] mt-1"
+                  style={{ color: 'var(--warning)' }}
+                >
                   <AlertTriangle size={9} /> {warning}
                 </p>
               )}
@@ -184,7 +232,6 @@ export default function QuickSettings({ chatId }: Props) {
           )
         })}
       </div>
-
     </div>
   )
 }

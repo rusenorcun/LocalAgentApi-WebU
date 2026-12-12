@@ -4,6 +4,39 @@
     "loading": "Loading...",
     "appName": "LocalAgent"
   },
+  "common": {
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "save": "Save",
+    "close": "Close",
+    "search": "Search",
+    "loading": "Loading...",
+    "error": "Error",
+    "success": "Success"
+  },
+  "nav": {
+    "overview": "Overview",
+    "system": "System Monitor",
+    "chat": "Chat",
+    "studio": "Studio",
+    "translate": "Translate",
+    "models": "Models",
+    "storage": "Models & Storage",
+    "mcp": "MCP Server",
+    "apikeys": "API Connections",
+    "logs": "Logs",
+    "users": "Users",
+    "docs": "Documentation",
+    "settings": "Settings",
+    "groupWorkspace": "WORKSPACE",
+    "groupConnect": "CONNECT & API",
+    "groupAdmin": "ADMIN",
+    "collapseNav": "Collapse navigation",
+    "expandNav": "Expand navigation",
+    "sessionActive": "Session active",
+    "commandsShortcut": "Commands"
+  },
   "auth": {
     "login": "Sign In",
     "register": "Sign Up",
@@ -56,6 +89,7 @@
     "copy": "Copy",
     "copied": "Copied!",
     "rawMarkdown": "Raw Markdown",
+    "renderedMarkdown": "Rendered View",
     "queuePosition": "{{count}} requests ahead",
     "tokenBudget": "{{used}}/{{max}} tokens",
     "tokenWarning": "Approaching token limit. Consider opening a new chat.",
@@ -79,6 +113,7 @@
     "compactHint": "Folds older messages into a running summary to shrink the context window",
     "quickSettings": {
       "title": "Quick Settings",
+      "shortTitle": "Settings",
       "chatModel": "Chat Model",
       "visionModel": "Vision Model",
       "genParams": "Generation Parameters",
@@ -89,8 +124,6 @@
       "temperature": "Creativity",
       "topP": "Diversity",
       "vramWarn": "High values slow down / may cause VRAM issues",
-      "captionModel": "Caption (Vision) Model",
-      "captionHint": "Uploaded images are transcribed to text with this model.",
       "persona": "Persona / System Prompt",
       "personaPlaceholder": "The model's role/rules for this chat (e.g. 'Act as a senior Python mentor')…"
     },
@@ -98,7 +131,7 @@
       "used": "used",
       "contextWindow": "Context window",
       "vramWarn": "High values may slow response / cause VRAM issues",
-      "settingsHint": "Click the settings icon in the top right for other parameters"
+      "settingsHint": "Open the Tools panel in the top right for more parameters"
     },
     "status": {
       "summarized": "History summarized",
@@ -106,7 +139,9 @@
       "fileReady": "File ready",
       "connectionError": "Connection error",
       "uploadError": "Upload error",
-      "uploadFailed": "File upload failed"
+      "uploadFailed": "File upload failed",
+      "noVision": "The selected model has no vision support",
+      "imagesIgnored": "The selected model has no vision support — {{count}} image(s) ignored, only text will be used"
     },
     "webSearch": "Web search",
     "sidebar": {
@@ -123,7 +158,17 @@
       "subtitle": "Start a new chat.",
       "createFailed": "Failed to create chat",
       "summaryCount": "Summary count",
-      "badge": "Local · Private · On your hardware"
+      "badge": "Local · Private · On your hardware",
+      "prompts": {
+        "code": "Code Review",
+        "codeText": "Review this code for performance and readability and suggest improvements.",
+        "architecture": "Architecture Design",
+        "architectureText": "Propose a clean, scalable architecture for this feature.",
+        "debug": "Debugging",
+        "debugText": "Help me find the root cause of this error and fix it.",
+        "summarize": "Summarize Document",
+        "summarizeText": "Summarize the attached document into key bullet points."
+      }
     },
     "attachment": {
       "images": "image(s)",
@@ -149,7 +194,10 @@
       "noChats": "No chats",
       "sources": "sources"
     },
-    "knowledgeBase": "Knowledge Base"
+    "knowledgeBase": "Knowledge Base",
+    "knowledgeBaseShort": "KB",
+    "promptsShort": "Prompts",
+    "bookmarksShort": "Bookmarks"
   },
   "model": {
     "selector": "Select model",
@@ -275,7 +323,10 @@
         "hour": "h",
         "minute": "m",
         "second": "s"
-      }
+      },
+      "model_name": "Model Name",
+      "vram_usage": "VRAM Usage",
+      "gpu_usage": "GPU Usage"
     }
   }
 }

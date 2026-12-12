@@ -19,3 +19,4 @@ beautifulsoup4==4.12.3
 ddgs>=9.0.0
 numpy>=1.26
 mcp[cli]==1.12.4
+websockets>=13

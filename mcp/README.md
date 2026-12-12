@@ -1,25 +1,24 @@
 # Yerel Ollama MCP Sunucusu
 
-Claude Desktop / Cowork içinden **tamamen yerel** modellere delegasyon:
-Claude konuşmayı yönetir, ağır işi yerel modeller yapar (veri dışarı çıkmaz).
+Claude Desktop / Cowork / OpenCode içinden yerel modellere ve görsel üretime erişim.
+Yalnızca 3 araç vardır: derin analiz (en büyük model), model listesi ve görsel üretimi.
+(Genel sohbet, kod yazma, web arama ve uzak bağlantı araçları kaldırıldı: web arayüzü
+ve OpenAI uyumlu API zaten bunları kendi başına yapar.)
 
 ## Araçlar
 
 | Araç | Model/Kaynak | Ne için |
 |------|--------------|---------|
-| `genel_sohbet` | `qwen3.6:35b-a3b-q4_K_M` | Genel sohbet, soru-cevap, yazım, özet |
-| `derin_analiz` | `gpt-oss:120b` | Derin muhakeme, çok adımlı analiz (**yavaş** — dakikalar sürebilir) |
-| `kod_yaz` | `qwen3-coder:30b` | Kod üretimi/refactor |
-| `web_ara` | DuckDuckGo (`ddgs`) | Güncel web araması — haber/fiyat/sürüm gibi konular |
-| `yerel_sohbet` | istediğiniz model | Herhangi bir modelle tek atımlık üretim (model adı doğrulanır) |
+| `derin_analiz` | `qwen4:latest` | Derin muhakeme, çok adımlı analiz (**yavaş** — dakikalar sürebilir). Uygulamanın API'sinden (GPU kuyruğu) geçer; `LOCALAGENT_API_KEY` gerekir. Model işi bitirince en geç `API_KEEP_ALIVE` (vars. 2 dk) sonra bellekten çıkar |
 | `modelleri_listele` | — | Disk + bellek model durumu |
+| `generate_image` | yerel ComfyUI (API üzerinden) | Görsel üretir; `LOCALAGENT_API_KEY` gerekir. Yol/URL metin olarak, `inline`/`both` ise önizleme görseli de döner; `save_dir` yalnızca `IMAGE_SAVE_ROOTS` içine yazar |
 
 ## Sağlık kontrolü (/healthz)
 
 HTTP modunda token'sız `GET /healthz` ucu vardır:
 
 ```json
-{ "status": "ok", "service": "yerel-ollama-mcp", "ollama": true, "tools": 6 }
+{ "status": "ok", "service": "yerel-ollama-mcp", "ollama": true, "tools": 3 }
 ```
 
 `ollama` alanı Ollama'nın erişilebilir olduğunu gösterir. Panel
@@ -27,7 +26,7 @@ HTTP modunda token'sız `GET /healthz` ucu vardır:
 
 ## Kurulum
 
-1. Üç model de kurulu (`ollama list` ile doğrulayın).
+1. `derin_analiz` için `qwen4:latest` kurulu olsun (`ollama list` ile doğrulayın).
 2. MCP SDK'yı projenin venv'ine kurun (`requirements.txt` artık `mcp[cli]`
    içerir; run.bat taze kurulumda otomatik kurar). Elle kurmak için:
    ```
@@ -44,8 +43,9 @@ HTTP modunda token'sız `GET /healthz` ucu vardır:
          "args": ["C:\\Project\\LocalAgentApi-WebU - OpenCode\\mcp\\ollama_mcp.py"],
          "env": {
            "OLLAMA_HOST": "http://127.0.0.1:11434",
-           "MCP_REASONER_MODEL": "gpt-oss:120b",
-           "MCP_CODER_MODEL": "qwen3-coder:30b"
+           "MCP_REASONER_MODEL": "qwen4:latest",
+           "LOCALAGENT_API_BASE": "http://127.0.0.1:9000",
+           "LOCALAGENT_API_KEY": "loc_BURAYA_ANAHTAR"
          }
        }
      }
@@ -127,10 +127,15 @@ config'i değişmez.
 
 ## Notlar
 
-- **gpt-oss:120b hızı:** 16 GB VRAM'de model büyük ölçüde CPU'da çalışır
+- **qwen4 hızı:** 16 GB VRAM'de 36 GB model kısmen CPU'da çalışır
   (~64 GB RAM önerilir). `derin_analiz` çağrıları dakikalar sürebilir; Claude
   aracı beklemeye devam eder. Hız isterseniz `MCP_REASONER_MODEL=gpt-oss:20b`.
-- **Kuyruk çekişmesi:** Web arayüzü ile MCP aynı Ollama'yı kullanır; aynı anda
-  iki büyük istek birbirini bekletir/model takası yaratır.
+- **OpenCode zaman aşımı:** OpenCode MCP araç çağrılarını varsayılan **60 sn** sonra keser.
+  `derin_analiz` ve `generate_image` için OpenCode ayarında `"timeout": 1800000` (ms) verin.
+- **GPU kuyruğu:** Web arayüzü, API ve MCP aynı GPU kapısından geçer: aynı büyük model
+  birlikte çalışır, farklı büyük model ya da görsel işi geliş sırasıyla bekler. API/MCP isteği
+  sırada en çok `GATE_QUEUE_TIMEOUT_S` (vars. 300 sn) bekler, sonra "Sırada bekleme süresi doldu"
+  döner. Panelden başlatılan relay konteyner içinde çalışır; `derin_analiz` için `.env`'e
+  `LOCALAGENT_API_KEY=loc_...` ekleyin.
 - Modelleri değiştirmek için config'teki `env` bölümünü düzenleyip Claude
   Desktop'ı yeniden başlatmanız yeterli.

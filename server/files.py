@@ -232,6 +232,7 @@ def process_upload(username: str, chat_id: str, filename: str, raw: bytes, progr
         "image_paths": img_paths,
         "num_images": len(img_paths),
         "stored_path": str(stored),
+        "is_image": ext in IMAGE_EXTS,
     }
 
 

@@ -1,19 +1,20 @@
 """API v2 — Auth router: login, refresh, logout, me."""
-from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import auth_v2, config
+from ..security import limiter
 from ..services.text_utils import valid_username
 from ..auth_v2 import (
     COOKIE_KWARGS, REFRESH_COOKIE, clear_refresh_cookie,
     current_user, get_refresh_cookie, set_refresh_cookie,
 )
 from ..database import User, get_session
+from ..services.image_perms import can_generate, can_nsfw
 
 router = APIRouter(prefix="/api/v2/auth", tags=["auth"])
 
@@ -51,6 +52,7 @@ class PasswordChange(BaseModel):
 # ── Endpointler ───────────────────────────────────────────────────────────────
 
 @router.post("/register")
+@limiter.limit("30/minute")
 async def register(
     request: Request,
     body: RegisterBody,
@@ -94,12 +96,19 @@ async def register(
     await db.commit()
     await auth_v2.audit("register", user_id=user.id, username=user.username, ip=ip)
 
-    resp = JSONResponse({"access_token": access, "username": user.username, "role": user.role})
+    resp = JSONResponse({
+        "access_token": access,
+        "username": user.username,
+        "role": user.role,
+        "theme": user.theme_pref,
+        "lang": user.lang_pref or "tr",
+    })
     set_refresh_cookie(resp, refresh_raw)
     return resp
 
 
 @router.post("/login")
+@limiter.limit("30/minute")
 async def login(
     request: Request,
     body: Credentials,
@@ -145,6 +154,8 @@ async def refresh(
         "access_token": access,
         "username": user.username,
         "role": user.role,
+        "theme": user.theme_pref,
+        "lang": user.lang_pref or "tr",
     })
     set_refresh_cookie(resp, new_refresh)
     return resp
@@ -154,11 +165,20 @@ async def refresh(
 async def logout(
     request: Request,
     refresh_token: str | None = Depends(get_refresh_cookie),
-    user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ):
+    username = ""
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        if token:
+            try:
+                payload = auth_v2.decode_access_token(token)
+                username = payload.get("sub") or ""
+            except Exception:
+                pass
     if refresh_token:
-        await auth_v2.logout(refresh_token, db, _client_ip(request), user.username)
+        await auth_v2.logout(refresh_token, db, _client_ip(request), username)
     resp = JSONResponse({"logged_out": True})
     clear_refresh_cookie(resp)
     return resp
@@ -173,19 +193,32 @@ async def me(user: User = Depends(current_user)):
         "lang": user.lang_pref or "tr",
         "default_model": user.default_model,
         "persona": user.persona or "",
+        "can_generate_images": can_generate(user),
+        "can_nsfw_images": can_nsfw(user),
     }
 
 
 @router.patch("/me/password")
 async def change_password(
+    request: Request,
     body: PasswordChange,
+    refresh_token: str | None = Depends(get_refresh_cookie),
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ):
     if not auth_v2.verify_password(body.current_password, user.pass_hash):
         raise HTTPException(status_code=403, detail="Mevcut şifre hatalı")
     user.pass_hash = auth_v2.hash_password(body.new_password)
+    from ..database import Session as DbSession
+    stmt = update(DbSession).where(
+        DbSession.user_id == user.id,
+        DbSession.revoked == False,  # noqa: E712
+    )
+    if refresh_token:
+        stmt = stmt.where(DbSession.refresh_hash != auth_v2._hash_token(refresh_token))
+    await db.execute(stmt.values(revoked=True))
     await db.commit()
+    await auth_v2.audit("password_changed", user_id=user.id, username=user.username, ip=_client_ip(request))
     return {"success": True}
 
 
@@ -205,3 +238,145 @@ async def update_preferences(
         user.persona = body.persona.strip() or None
     await db.commit()
     return {"theme": user.theme_pref, "lang": user.lang_pref, "default_model": user.default_model}
+
+
+@router.get("/me/export")
+async def export_my_data(
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Kullanıcının kendi sohbet, proje, istem şablonu ve özetlerini JSON olarak dışa aktarır (parola/oturum/anahtar hariç)."""
+    import json
+    from datetime import datetime, timezone
+    from ..database import (
+        Chat, ChatSummarySnapshot, Document, Message,
+        Project, ProjectChat, ProjectDocument, PromptTemplate,
+    )
+    from .chats import _active_path
+
+    projects = (await db.execute(
+        select(Project).where(Project.user_id == user.id).order_by(Project.created_at.desc())
+    )).scalars().all()
+    proj_chats = (await db.execute(
+        select(ProjectChat).join(Project, Project.id == ProjectChat.project_id).where(Project.user_id == user.id)
+    )).scalars().all()
+    proj_docs = (await db.execute(
+        select(ProjectDocument, Document.name)
+        .join(Project, Project.id == ProjectDocument.project_id)
+        .join(Document, Document.id == ProjectDocument.document_id)
+        .where(Project.user_id == user.id)
+    )).all()
+    prompts = (await db.execute(
+        select(PromptTemplate).where(PromptTemplate.user_id == user.id).order_by(PromptTemplate.created_at.desc())
+    )).scalars().all()
+    chats = (await db.execute(
+        select(Chat).where(Chat.user_id == user.id).order_by(Chat.updated_at.desc())
+    )).scalars().all()
+    summaries = (await db.execute(
+        select(ChatSummarySnapshot).where(ChatSummarySnapshot.user_id == user.id).order_by(ChatSummarySnapshot.created_at.desc())
+    )).scalars().all()
+
+    chat_ids = [c.id for c in chats]
+    msgs_by_chat: dict[str, list[Message]] = {}
+    if chat_ids:
+        all_msgs = (await db.execute(
+            select(Message).where(Message.chat_id.in_(chat_ids)).order_by(Message.id)
+        )).scalars().all()
+        for m in all_msgs:
+            msgs_by_chat.setdefault(m.chat_id, []).append(m)
+
+    proj_chat_map: dict[str, list[str]] = {}
+    for pc in proj_chats:
+        proj_chat_map.setdefault(pc.project_id, []).append(pc.chat_id)
+    proj_doc_map: dict[str, list[str]] = {}
+    for pd, dname in proj_docs:
+        proj_doc_map.setdefault(pd.project_id, []).append(dname)
+
+    payload = {
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "app": "LocalAgent",
+        "version": 1,
+        "profile": {
+            "username": user.username,
+            "role": user.role,
+            "theme": user.theme_pref,
+            "lang": user.lang_pref or "tr",
+            "default_model": user.default_model,
+            "persona": user.persona or "",
+        },
+        "projects": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "description": p.description,
+                "system_prompt": p.system_prompt or "",
+                "color": p.color,
+                "chat_ids": proj_chat_map.get(p.id, []),
+                "documents": proj_doc_map.get(p.id, []),
+                "created_at": p.created_at.isoformat() if p.created_at else None,
+            }
+            for p in projects
+        ],
+        "prompts": [
+            {
+                "id": pr.id,
+                "title": pr.title,
+                "shortcut": pr.shortcut,
+                "content": pr.content,
+                "category": pr.category,
+                "is_system": bool(pr.is_system),
+                "pinned": bool(pr.pinned),
+                "use_count": int(pr.use_count or 0),
+                "created_at": pr.created_at.isoformat() if pr.created_at else None,
+            }
+            for pr in prompts
+        ],
+        "chats": [
+            {
+                "id": c.id,
+                "title": c.title,
+                "model": c.model,
+                "pinned": bool(c.pinned),
+                "system_prompt": c.system_prompt or "",
+                "summary": c.summary or "",
+                "token_count": c.token_count,
+                "created_at": c.created_at.isoformat() if c.created_at else None,
+                "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+                "messages": [
+                    {
+                        "id": m.id,
+                        "role": m.role,
+                        "content": m.content,
+                        "thinking": m.thinking,
+                        "sources": json.loads(m.sources_json) if m.sources_json else [],
+                        "model": m.model,
+                        "tokens": m.tokens,
+                        "bookmarked": bool(getattr(m, "bookmarked", False)),
+                        "eval_ms": getattr(m, "eval_ms", None),
+                        "ts": m.created_at.isoformat() if m.created_at else None,
+                    }
+                    for m in _active_path(msgs_by_chat.get(c.id, []))
+                    if not getattr(m, "hidden", False)
+                ],
+            }
+            for c in chats
+        ],
+        "summaries": [
+            {
+                "id": s.id,
+                "title": s.title,
+                "source_chat_ids": json.loads(s.source_chat_ids) if s.source_chat_ids else [],
+                "summary_text": s.summary_text,
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+            }
+            for s in summaries
+        ],
+    }
+
+    safe_user = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in user.username)
+    return JSONResponse(
+        content=payload,
+        headers={
+            "Content-Disposition": f'attachment; filename="localagent-backup-{safe_user}.json"'
+        },
+    )

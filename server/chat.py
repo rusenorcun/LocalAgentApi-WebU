@@ -1,18 +1,57 @@
-﻿"""Ollama streaming chat entegrasyonu + kayan pencere (canli <think> ayristirma dahil)."""
+"""Ollama streaming chat entegrasyonu + kayan pencere (canli <think> ayristirma dahil)."""
 import json
 import re
 import time
+from contextlib import aclosing
 from typing import AsyncGenerator
 
 import httpx
 
 from . import config
-from .services import model_gate, windowing
+from .services import model_gate, strata, windowing
 from .services.text_utils import estimate_tokens
 
 
 class OllamaError(Exception):
     pass
+
+
+async def _chat_chunks(client: httpx.AsyncClient, payload: dict) -> AsyncGenerator[dict, None]:
+    """/api/chat akisini Ollama chunk sozlukleri olarak verir. Model bir Strata modeliyse
+    istek Strata'nin OpenAI uyumlu ucuna gider ve yanit ayni bicime cevrilir."""
+    if strata.is_strata(payload.get("model")):
+        try:
+            async with aclosing(strata.chat_stream(client, payload)) as it:
+                async for chunk in it:
+                    yield chunk
+        except strata.StrataError as e:
+            raise OllamaError(str(e))
+        return
+    async with client.stream("POST", f"{config.OLLAMA_HOST}/api/chat", json=payload) as resp:
+        if resp.status_code != 200:
+            body = (await resp.aread()).decode("utf-8", "replace")
+            raise OllamaError(f"Ollama {resp.status_code}: {body[:200]}")
+        async for line in resp.aiter_lines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+
+async def _chat_once(client: httpx.AsyncClient, payload: dict) -> dict:
+    """/api/chat (stream:false) — Strata modelinde Strata'ya gider."""
+    if strata.is_strata(payload.get("model")):
+        try:
+            return await strata.chat(client, payload)
+        except strata.StrataError as e:
+            raise OllamaError(str(e))
+    r = await client.post(f"{config.OLLAMA_HOST}/api/chat", json=payload)
+    if r.status_code != 200:
+        raise OllamaError(f"Ollama {r.status_code}: {r.text[:200]}")
+    return r.json()
 
 
 def _strip_thinking(text: str) -> str:
@@ -25,7 +64,7 @@ def _strip_thinking(text: str) -> str:
 
 
 # Hangi modellerin Ollama "think" alanini destekledigi onbelleklenir. Desteklemeyen
-# modele think alani gonderilirse Ollama 400 doner (orn. qwen3-coder:30b).
+# modele think alani gonderilirse Ollama 400 doner (orn. eski kod modelleri).
 # P5: TTL'li — model guncellenirse/degistirilirse bilgi bayatlamasin.
 _THINK_SUPPORT_CACHE: dict[str, tuple[bool, float]] = {}
 _THINK_CACHE_TTL = 600.0  # saniye
@@ -40,6 +79,8 @@ def invalidate_think_cache(model: str | None = None) -> None:
 
 
 async def _model_supports_thinking(model: str) -> bool:
+    if strata.is_strata(model):
+        return True                     # Qwen4: chat_template_kwargs.enable_thinking
     now = time.monotonic()
     hit = _THINK_SUPPORT_CACHE.get(model)
     if hit is not None and (now - hit[1]) < _THINK_CACHE_TTL:
@@ -72,6 +113,8 @@ async def model_supports_tools(model: str) -> bool:
     {{.Tools}} blogu varsa destekli sayilir. Ollama erisilemezse False doner
     (cagiran taraf katalog bilgisini oncelikli kullanir).
     """
+    if strata.is_strata(model):
+        return True
     now = time.monotonic()
     hit = _TOOLS_SUPPORT_CACHE.get(model)
     if hit is not None and (now - hit[1]) < _THINK_CACHE_TTL:
@@ -156,7 +199,7 @@ async def stream_chat(chat: dict, images: list[str] | None = None, gen_options: 
       {"type": "delta", "text": "..."}
       {"type": "done", "content": "...", "prompt_tokens": N, "completion_tokens": M}
     Hata olursa OllamaError firlatir.
-    companion_of: bu cagri o orkestrator modelin yardimcisidir (orn. coder) —
+    companion_of: bu cagri o orkestrator modelin yardimcisidir —
     orkestrator bellekte kalir, bu model is biter bitmez bosalir.
     """
     # P3: ctx ONCE belirlenir, pencere TEK SEFER kurulur (eskiden num_ctx
@@ -214,25 +257,16 @@ async def stream_chat(chat: dict, images: list[str] | None = None, gen_options: 
     full_thinking = []
     prompt_tokens = 0
     completion_tokens = 0
+    eval_ms = 0
+    t_start = time.monotonic()
     splitter = ThinkSplitter()  # content icine gomulu <think> bloklarini canli ayir
 
-    url = f"{config.OLLAMA_HOST}/api/chat"
     timeout = httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0)
     try:
         async with model_gate.internal(model_name, keep=companion_of), \
                 httpx.AsyncClient(timeout=timeout) as client:
-            async with client.stream("POST", url, json=payload) as resp:
-                if resp.status_code != 200:
-                    body = (await resp.aread()).decode("utf-8", "replace")
-                    raise OllamaError(f"Ollama {resp.status_code}: {body[:200]}")
-                async for line in resp.aiter_lines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        chunk = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
+            async with aclosing(_chat_chunks(client, payload)) as chunks:
+                async for chunk in chunks:
                     if "error" in chunk:
                         raise OllamaError(str(chunk["error"]))
                     msg = chunk.get("message") or {}
@@ -256,7 +290,11 @@ async def stream_chat(chat: dict, images: list[str] | None = None, gen_options: 
                     if chunk.get("done"):
                         prompt_tokens = chunk.get("prompt_eval_count", 0)
                         completion_tokens = chunk.get("eval_count", 0)
+                        eval_ns = chunk.get("eval_duration") or 0
+                        eval_ms = int(eval_ns // 1_000_000) if eval_ns else int((time.monotonic() - t_start) * 1000)
                         break
+    except strata.StrataError as e:
+        raise OllamaError(str(e))
     except httpx.ConnectError:
         raise OllamaError("Ollama'ya baglanilamadi (127.0.0.1:11434 calisiyor mu?)")
     except httpx.ReadTimeout:
@@ -266,6 +304,7 @@ async def stream_chat(chat: dict, images: list[str] | None = None, gen_options: 
     _tk, _ct = splitter.flush()
     if _tk:
         full_thinking.append(_tk)
+        yield {"type": "thinking_delta", "text": _tk}
     if _ct:
         full_text.append(_ct)
         yield {"type": "delta", "text": _ct}
@@ -280,6 +319,7 @@ async def stream_chat(chat: dict, images: list[str] | None = None, gen_options: 
         "prompt_tokens": prompt_tokens,
         # eval_count gelmezse tahmine dus
         "completion_tokens": completion_tokens or estimate_tokens(content),
+        "eval_ms": eval_ms or int((time.monotonic() - t_start) * 1000),
     }
 
 
@@ -322,8 +362,17 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
 
     from .tools import REGISTRY
 
-    ctx = (gen_options or {}).get("num_ctx") or config.NUM_CTX
-    budget = max(1024, ctx - config.CTX_RESERVE)
+    if gen_options and gen_options.get("num_ctx"):
+        ctx = gen_options["num_ctx"]
+    elif images:
+        ctx = config.MULTIMODAL_NUM_CTX
+    else:
+        ctx = config.NUM_CTX
+    if images:
+        budget = ctx - config.CTX_RESERVE - len(images) * config.IMAGE_TOKEN_EST
+    else:
+        budget = ctx - config.CTX_RESERVE
+    budget = max(1024, budget)
     convo = windowing.build_window(chat, budget=budget)  # [{role, content}]
     if images:
         for m in reversed(convo):
@@ -340,7 +389,7 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
                 break
 
     options = {"num_ctx": ctx}
-    _num_gpu = config.NUM_GPU
+    _num_gpu = (config.NUM_GPU_MULTIMODAL or config.NUM_GPU) if images else config.NUM_GPU
     if gen_options and gen_options.get("num_gpu"):
         _num_gpu = gen_options["num_gpu"]  # model bazli katalog ayari
     if _num_gpu > 0:
@@ -350,7 +399,6 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
             if gen_options.get(k) is not None:
                 options[k] = gen_options[k]
 
-    url = f"{config.OLLAMA_HOST}/api/chat"
     timeout = httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0)
     model = chat.get("model", config.MODEL_NAME)
     max_iters = max(2, config.TOOLS_MAX_ITERS)
@@ -360,11 +408,14 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
     # halde arac turunda ekranda gorunen ara metin, refetch sonrasi kaybolurdu
     # (gorunen != kalici tutarsizligi).
     turn_texts: list[str] = []
+    all_thinking: list[str] = []
+    total_eval_ms = 0
 
     def _accumulated_content() -> str:
         return _strip_thinking("\n\n".join(t for t in turn_texts if t.strip()))
 
     for _round in range(max_iters):
+        round_t0 = time.monotonic()
         last_round = _round == max_iters - 1
         payload = {"model": model, "messages": convo, "stream": True, "options": options,
                    "keep_alive": config.KEEP_ALIVE}
@@ -374,24 +425,13 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
             payload["tools"] = tools  # son turda arac sunma -> kesin yanit
 
         full_text: list[str] = []
-        full_thinking: list[str] = []
         tool_calls_acc: list[dict] = []
         prompt_tokens = completion_tokens = 0
         splitter = ThinkSplitter()
         try:
             async with model_gate.internal(model), httpx.AsyncClient(timeout=timeout) as client:
-                async with client.stream("POST", url, json=payload) as resp:
-                    if resp.status_code != 200:
-                        body = (await resp.aread()).decode("utf-8", "replace")
-                        raise OllamaError(f"Ollama {resp.status_code}: {body[:200]}")
-                    async for line in resp.aiter_lines():
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            chunk = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
+                async with aclosing(_chat_chunks(client, payload)) as chunks:
+                    async for chunk in chunks:
                         if "error" in chunk:
                             raise OllamaError(str(chunk["error"]))
                         msg = chunk.get("message") or {}
@@ -400,7 +440,7 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
                             tool_calls_acc.extend(tcs)
                         thinking_delta = msg.get("thinking", "")
                         if thinking_delta:
-                            full_thinking.append(thinking_delta)
+                            all_thinking.append(thinking_delta)
                             yield {"type": "thinking_delta", "text": thinking_delta}
                         delta = msg.get("content", "")
                         # NOT: bazi modeller content ile tool_calls'u AYNI
@@ -410,7 +450,7 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
                             # <think> etiketi gomulu gelirse canli ayristir
                             tk, ct = splitter.feed(delta)
                             if tk:
-                                full_thinking.append(tk)
+                                all_thinking.append(tk)
                                 yield {"type": "thinking_delta", "text": tk}
                             if ct:
                                 full_text.append(ct)
@@ -418,7 +458,11 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
                         if chunk.get("done"):
                             prompt_tokens = chunk.get("prompt_eval_count", 0)
                             completion_tokens = chunk.get("eval_count", 0)
+                            eval_ns = chunk.get("eval_duration") or 0
+                            total_eval_ms += int(eval_ns // 1_000_000) if eval_ns else int((time.monotonic() - round_t0) * 1000)
                             break
+        except strata.StrataError as e:
+            raise OllamaError(str(e))
         except httpx.ConnectError:
             raise OllamaError("Ollama'ya baglanilamadi (127.0.0.1:11434 calisiyor mu?)")
         except httpx.ReadTimeout:
@@ -426,7 +470,8 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
 
         _tk, _ct = splitter.flush()
         if _tk:
-            full_thinking.append(_tk)
+            all_thinking.append(_tk)
+            yield {"type": "thinking_delta", "text": _tk}
         if _ct:
             full_text.append(_ct)
             yield {"type": "delta", "text": _ct}
@@ -438,9 +483,10 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
         if not tool_calls_acc:
             content = _accumulated_content()
             yield {"type": "done", "content": content,
-                   "thinking": "".join(full_thinking),
+                   "thinking": "".join(all_thinking),
                    "prompt_tokens": prompt_tokens,
-                   "completion_tokens": completion_tokens or estimate_tokens(content)}
+                   "completion_tokens": completion_tokens or estimate_tokens(content),
+                   "eval_ms": total_eval_ms}
             return
 
         # Arac cagrilari -> calistir, baglama ekle, donguyu surdur
@@ -461,6 +507,8 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
             if name == "web_search":
                 _q = str(args.get("query", "")).strip()
                 _label = "Web'de aranıyor: " + (_q[:60] or "?")
+            elif name == "edit_image":
+                _label = "Görsel düzenleme hazırlanıyor"
             else:
                 _label = f"Araç çalıştırılıyor: {name}"
             yield {"type": "status", "status": "searching", "message": _label}
@@ -470,6 +518,7 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
             # modelin ayni sorguda takilip donguye girmesini keser.)
             key = (name or "") + "|" + json.dumps(args, sort_keys=True, ensure_ascii=False)
             sources: list = []
+            gen_images: list = []
             if key in seen_calls:
                 text = ("Bu arac bu oturumda ayni argumanlarla cagrildi; sonucu "
                         "baglamda mevcut. Lutfen onceki sonucu kullan ya da "
@@ -487,6 +536,7 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
                 if isinstance(res, dict):
                     text = res.get("text", "")
                     sources = res.get("sources", []) or []
+                    gen_images = res.get("images", []) or []
                 else:
                     text = str(res)
                 # Arac ciktisini tavanla — baglam sismezi onler (~token payi).
@@ -495,7 +545,7 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
                     text = text[:_cap] + "\n…(araç çıktısı uzun olduğu için kırpıldı)"
             convo.append({"role": "tool", "content": text, "name": name})
             yield {"type": "tool_call", "name": name, "arguments": args,
-                   "result": text, "sources": sources}
+                   "result": text, "sources": sources, "gen_images": gen_images}
 
         # Dongu boyunca biriken ESKI arac ciktilarini kirp: yalniz en yeni
         # TOOL_CONTEXT_KEEP_TURNS sonuc tam metin kalir. KV/prompt buyumesi
@@ -512,18 +562,11 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
     # background_task'te "Model yanit uretemedi" hatasina donusuyordu.
     _partial = _accumulated_content()
     yield {"type": "done", "content": _partial,
-           "thinking": "".join(full_thinking),
+           "thinking": "".join(all_thinking),
            "prompt_tokens": prompt_tokens,
-           "completion_tokens": completion_tokens or estimate_tokens(_partial)}
+           "completion_tokens": completion_tokens or estimate_tokens(_partial),
+           "eval_ms": total_eval_ms}
 
-
-
-_SUMMARY_SYS = (
-    "Sen bir konusma ozetleyicisin. Verilen onceki ozet ve yeni mesajlari, "
-    "ileride sohbete devam etmek icin gereken TUM onemli bilgileri (kararlar, "
-    "olgular, isimler, tercihler, devam eden gorevler) koruyarak tek, kisa ve "
-    "tutarli bir ozette birlestir. Ozeti konusmanin dilinde yaz. Sadece ozeti dondur."
-)
 
 
 async def _generate(messages: list[dict], num_ctx: int, model: str | None = None,
@@ -543,27 +586,25 @@ async def _generate(messages: list[dict], num_ctx: int, model: str | None = None
         "options": options,
         "keep_alive": config.HELPER_KEEP_ALIVE,
     }
-    url = f"{config.OLLAMA_HOST}/api/chat"
     timeout = httpx.Timeout(connect=10.0, read=600.0, write=30.0, pool=10.0)
     try:
         async with model_gate.internal(payload["model"]), httpx.AsyncClient(timeout=timeout) as client:
-            r = await client.post(url, json=payload)
-            if r.status_code != 200:
-                raise OllamaError(f"Ollama {r.status_code}: {r.text[:200]}")
-            data = r.json()
+            data = await _chat_once(client, payload)
             return (data.get("message") or {}).get("content", "").strip()
+    except strata.StrataError as e:
+        raise OllamaError(str(e))
     except httpx.ConnectError:
         raise OllamaError("Ollama'ya baglanilamadi")
     except httpx.ReadTimeout:
         raise OllamaError("Uretim zaman asimina ugradi")
 
 
-async def caption_image(image_b64: str, model: str | None = None) -> str:
-    """Tek gorseli ayri kucuk VL modeliyle metne dokar (dusuk VRAM).
-    model verilmezse config.CAPTION_MODEL kullanilir (kullanici secebilir)."""
-    messages = [{"role": "user", "content": config.CAPTION_PROMPT, "images": [image_b64]}]
-    txt = await _generate(messages, config.CAPTION_NUM_CTX,
-                          model=model or config.CAPTION_MODEL, num_gpu=config.CAPTION_NUM_GPU)
+async def caption_image(image_b64: str, model: str, num_ctx: int, num_gpu: int = 0) -> str:
+    """Tek gorseli verilen (gorsel yetenekli, zaten aktif) modelle metne dokar.
+    num_ctx/num_gpu modelin sohbetteki degerleriyle ayni verilmeli — farkliysa
+    Ollama runner'i yeniden yukler."""
+    messages = [{"role": "user", "content": config.PROMPT_IMAGE_CAPTION, "images": [image_b64]}]
+    txt = await _generate(messages, num_ctx, model=model, num_gpu=num_gpu)
     return txt[:config.CAPTION_MAX_CHARS]
 
 
@@ -607,7 +648,7 @@ async def summarize_overflow(chat: dict, force: bool = False) -> tuple[str, int]
         user_prompt = user_prompt[-_max_chars:]
 
     summary = await _generate(
-        [{"role": "system", "content": _SUMMARY_SYS},
+        [{"role": "system", "content": config.PROMPT_SUMMARY},
          {"role": "user", "content": user_prompt}],
         num_ctx=config.HELPER_NUM_CTX,
         model=config.SUMMARY_MODEL or None,
@@ -623,6 +664,13 @@ async def summarize_overflow(chat: dict, force: bool = False) -> tuple[str, int]
 _MODELS_TTL = 3.0
 _models_cache: tuple[float, list[dict]] | None = None
 _running_cache: tuple[float, list[dict]] | None = None
+
+
+def invalidate_models_cache() -> None:
+    """Model yükleme/boşaltma/silme sonrası önbelleği hemen geçersiz kılar."""
+    global _models_cache, _running_cache
+    _models_cache = None
+    _running_cache = None
 
 
 async def list_models() -> list[dict]:
@@ -653,38 +701,6 @@ async def check_model() -> bool:
     return config.MODEL_NAME in names
 
 
-# ── Plan -> Code delege ───────────────────────────────────────────────────────
-
-CODE_MARKER = "[CODE]"
-
-DELEGATE_SYS = (
-    "Kod yazma yetenegin var ama ASIL kodu uzman bir kod modeli yazacak. "
-    "Kullanici onemli ya da uzun bir kod isterse soyle yap: once kisa bir plan / "
-    "aciklama yaz, sonra YENI SATIRDA tam olarak '[CODE]' yaz ve ardindan ne "
-    "yazilacagini net ve eksiksiz tarif et (diller, dosyalar, gereksinimler, "
-    "arayuzler). Kodu KENDIN YAZMA, sadece tarifle. Kucuk/onemsiz kod parcaciklari "
-    "veya kod disindaki sorular icin '[CODE]' kullanma; normal yanit ver."
-)
-
-CODER_SYS = (
-    "Sen uzman bir yazilimcisin. Verilen plan ve talebe gore eksiksiz, calisir ve "
-    "temiz kod yaz. Gerekli tum dosyalari, kisa bir kullanim/kurulum notuyla birlikte "
-    "ver. Kod bloklarini uygun dil etiketleriyle bicimlendir. Gereksiz aciklamadan kacin."
-)
-
-
-def extract_code_request(text: str):
-    """Ana model yanitinda '[CODE]' isaretini arar. (plan, spec) veya None doner."""
-    idx = text.find(CODE_MARKER)
-    if idx == -1:
-        return None
-    plan = text[:idx].strip()
-    spec = text[idx + len(CODE_MARKER):].strip()
-    if not spec:
-        return None
-    return plan, spec
-
-
 # ── Ollama model yönetimi (admin: durum / indir / sil) ───────────────────────
 
 async def running_models() -> list[dict]:
@@ -705,10 +721,17 @@ async def running_models() -> list[dict]:
                     "size_vram": m.get("size_vram", 0),
                     "expires_at": m.get("expires_at"),
                 })
-            _running_cache = (now, out)
-            return out
     except Exception:
-        return []
+        out = []
+    # Calisan Strata sunuculari da "bellekte" sayilir (panelde gorunsun / bosaltilabilsin).
+    try:
+        for name in await strata.running():
+            out.append({"name": name, "size": 0, "size_vram": 0, "expires_at": None,
+                        "engine": "strata"})
+    except Exception:
+        pass
+    _running_cache = (now, out)
+    return out
 
 
 async def delete_model(name: str) -> bool:

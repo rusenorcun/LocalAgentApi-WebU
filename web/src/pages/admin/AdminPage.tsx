@@ -5,16 +5,15 @@ import ModelsTab from './ModelsTab'
 import AuditTab from './AuditTab'
 import SettingsTab from './SettingsTab'
 
-// Admin içeriği artık kendi kenar çubuğunu çizmiyor — PanelLayout'un tek
-// birleşik gezinme rayı (Modeller / Loglar / Kullanıcılar / Ayarlar→Sunucu)
-// bu sayfalara doğrudan yönlendirir. Rol kontrolü burada korunuyor.
 export default function AdminPage() {
   const { role } = useAuthStore()
 
   if (role !== 'admin') {
     return (
-      <div className="flex items-center justify-center py-24">
-        <p style={{ color: 'var(--error)' }}>Erişim reddedildi.</p>
+      <div className="pm-card flex items-center justify-center py-20 my-6">
+        <p className="text-sm font-medium m-0" style={{ color: 'var(--error)' }}>
+          Erişim reddedildi.
+        </p>
       </div>
     )
   }

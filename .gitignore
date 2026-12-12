@@ -4,3 +4,25 @@
 /.venv
 /AIDER_SETUP.md
 /To_Do.md
+/data/images/
+/data/image_smoke/
+/data/.comfy-models-unmounted/
+/data/.strata_agent_token
+/data/strata_agent.log
+
+
+# --- Üretilen dosyalar ---
+__pycache__/
+*.py[cod]
+/web/node_modules/
+/web/dist/
+*.bak
+
+# --- Sunucuya özel / çalışma verisi (rorcun-server); git dışında, push ile asla ezilmez ---
+/data/
+/mcp/.mcp_token
+.env.*
+!.env.example
+*.caddy
+*.caddy.*
+docker-compose.override.yml

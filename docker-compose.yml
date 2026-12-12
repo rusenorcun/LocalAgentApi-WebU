@@ -25,6 +25,13 @@ services:
       dockerfile: Dockerfile
     container_name: localagent-app
     restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     ports:
       # Yalnızca loopback: dış dünyaya sadece Caddy bakar.
       - "127.0.0.1:9000:9000"
@@ -36,13 +43,19 @@ services:
       - DATA_DIR=/app/data
       # Ollama ana makinede çalışır; container içinden host gateway ile erişilir:
       - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
+      # ComfyUI ana makinede (scripts/start_comfyui.bat, 127.0.0.1:8188):
+      - COMFY_HOST=${COMFY_HOST:-http://host.docker.internal:8188}
+      - IMAGE_PROMPT_MODEL=${IMAGE_PROMPT_MODEL:-qwen4:latest}
+      - COMFY_MODELS_DIR=/comfy-models
+      # ComfyUI'nin output/input klasorlerindeki localagent alt klasorleri (asagidaki
+      # volumes): uretilen kopyalar ve duzenleme kaynaklari is bitince buradan silinir.
+      - COMFY_OUTPUT_DIR=/comfy-output
+      - COMFY_INPUT_DIR=/comfy-input
       - JWT_SECRET=${JWT_SECRET}
       - MODEL_NAME=${MODEL_NAME:-qwen3.6:35b-a3b-q4_K_M}
       - NUM_CTX=${NUM_CTX:-8192}
-      - API_NUM_CTX=${API_NUM_CTX:-32768}
+      - API_NUM_CTX=${API_NUM_CTX:-131072}
       - MAX_CHAT_TOKENS=${MAX_CHAT_TOKENS:-250000}
-      - IMAGE_TO_TEXT=${IMAGE_TO_TEXT:-true}
-      - CAPTION_MODEL=${CAPTION_MODEL:-qwen3-vl:8b}
       - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-false}
       - COOKIE_SECURE=${COOKIE_SECURE:-true}
       # MCP relay alt sureci container icinde 0.0.0.0'da dinlesin ki yukaridaki
@@ -61,3 +74,17 @@ services:
       # token, imaj yeniden derlense bile kalıcı kalsın (mcp_http_baslat.bat
       # ile de AYNI dosyayı paylaşır).
       - ./mcp:/app/mcp
+      # Derlenen web arayüzü çıktısı: host'taki derlemelerin hemen yansıması için
+      - ./web/dist:/app/web/dist
+      # Admin 'Modeller & Depolama' sayfasi icin ComfyUI models klasoru (salt-okunur).
+      # .env icinde COMFY_MODELS_HOST_DIR=C:/AI/ComfyUI_windows_portable/ComfyUI/models verin;
+      # verilmezse bos bir klasore baglanir ve sayfa yalniz ComfyUI ad listesini gosterir.
+      - ${COMFY_MODELS_HOST_DIR:-./data/.comfy-models-unmounted}:/comfy-models:ro
+      # ComfyUI kendi output/ ve input/ klasorlerine yazar; uygulama gorseli data/images'a
+      # aldiktan sonra ComfyUI'daki kopyayi siler. Yalniz 'localagent' alt klasorleri
+      # baglanir (ComfyUI'nin geri kalanina yazma izni yok). .env icinde:
+      #   COMFY_HOST_DIR=C:/AI/ComfyUI_windows_portable/ComfyUI
+      # verilmezse bos klasorlere baglanir ve kopyalar ComfyUI tarafinda birikir.
+      - ${COMFY_HOST_DIR:-./data/.comfy-unmounted}/output/localagent:/comfy-output/localagent
+      - ${COMFY_HOST_DIR:-./data/.comfy-unmounted}/input/localagent:/comfy-input/localagent
+

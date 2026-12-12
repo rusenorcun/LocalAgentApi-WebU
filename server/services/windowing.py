@@ -26,12 +26,19 @@ def _content_with_attachments(m: dict) -> str:
     """Mesaj icerigine ekli dosya metnini ekler (modele gonderim icin)."""
     content = m["content"]
     for a in m.get("attachments", []):
+        if a.get("type") == "generated_image":
+            # id: edit_image araci belirli bir onceki gorseli duzenleyebilsin.
+            _id = f" | id: {a['job_id']}" if a.get("job_id") else ""
+            content += f"\n\n[Üretilen görsel: {a.get('name', 'görsel')}{_id}]"
+            continue
         name = a.get("name", "dosya")
         text = a.get("text", "")
         nimg = a.get("num_images", 0)
         parts = [f"\n\n[Ekli dosya: {name}]"]
         if nimg:
             parts.append(f"({nimg} gorsel ayrica goruntu olarak eklendi)")
+        if a.get("edit_source"):
+            parts.append("(fotoğraf; edit_image ile düzenlenebilir)")
         if text:
             parts.append("\n" + text)
         content += " ".join(parts)
@@ -53,9 +60,10 @@ def overflow_messages(chat: dict, budget: Optional[int] = None) -> tuple[int, li
     sc = chat.get("summarized_count", 0)
     system_tok = 0
     start = sc
-    if msgs and msgs[0]["role"] == "system" and sc == 0:
+    if msgs and msgs[0]["role"] == "system":
+        # sistem mesaji daima pencerede (build_window ile ayni), ozetlenmez
         system_tok = _msg_tokens(msgs[0])
-        start = 1  # sistem mesaji daima pencerede, ozetlenmez
+        start = max(sc, 1)
 
     # En yeni COMPACT_KEEP_RECENT mesaj daima ham kalir
     keep = config.COMPACT_KEEP_RECENT
@@ -95,7 +103,7 @@ def build_window(chat: dict, budget: Optional[int] = None) -> list[dict]:
 
     # Surekli ozet -> sistem baglami olarak
     if summary:
-        sm = {"role": "system", "content": "Onceki konusmanin ozeti:\n" + summary}
+        sm = {"role": "system", "content": config.PROMPT_SUMMARY_PREFIX + "\n" + summary}
         out.append(sm)
         used += estimate_tokens(sm["content"])
 

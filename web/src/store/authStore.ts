@@ -20,7 +20,7 @@ export const useAuthStore = create<AuthState>()(
       accessToken: null,
       username: null,
       role: null,
-      theme: 'system',
+      theme: 'dark',
       lang: 'tr',
       setTokens: (accessToken, username, role) => set({ accessToken, username, role }),
       setPreferences: (theme, lang) => {

@@ -30,9 +30,21 @@ REM Bu boyuttan (GB) buyuk modeller "buyuk" sayilir.
 set BIG_MODEL_MIN_GB=10
 REM Plan->code'da coder is biter bitmez bellekten ciksin (orkestrator kalir).
 set SUB_MODEL_KEEP_ALIVE=0
-REM API baglantisi (/v1, Ollama proxy, MCP) sirayi beklemez ama modeli is
-REM bitince en gec bu sure icinde bellekten cikarir.
+REM API baglantisi (/v1, Ollama proxy, MCP): modeli is bitince en gec bu sure
+REM icinde bellekten cikarir.
 set API_KEEP_ALIVE=2m
+REM API baglami (token); web sohbet NUM_CTX'i kullanir, API asagidakileri.
+REM Oncelik: istemci num_ctx > API_MODEL_NUM_CTX > baglanti (panel) degeri > API_NUM_CTX.
+set API_NUM_CTX=131072
+REM Modele ozel API baglami (JSON; 0 = o modeli listeden cikar), varsayilanlarin ustune biner.
+REM Varsayilanlar: gpt-oss:20b=131072, gemma4:26b=262144, qwen4=131072, qwen4-512k=524288.
+REM (qwen4 buyuk baglamda KV onbellegini CPU'ya tasir, hiz duser.)
+REM set API_MODEL_NUM_CTX={"qwen4:latest":65536}
+REM GPU kapisi: API/MCP istegi sirada en cok bu kadar saniye bekler (sonra 503 /
+REM "Sirada bekleme suresi doldu"). Web sohbet ve gorsel isleri suresiz bekler.
+set GATE_QUEUE_TIMEOUT_S=300
+REM Akisli API isteklerinde beklerken bu aralikta (sn) ": sirada" satiri gonderilir.
+set GATE_KEEPALIVE_S=15
 
 REM --- Hiz: otomatik web arama karari (her mesajda kucuk model = yavas) ---
 REM false: yalnizca web butonu / '@web' ile arama yapilir (onerilen).
@@ -52,6 +64,12 @@ REM Buyuk model VRAM'e sigmayip "paylasilan GPU bellegi"ne tasiyorsa: surucu
 REM taskmasi yerine TEMIZ CPU offload icin GPU'ya verilecek katman sayisini
 REM sabitleyin (deneyerek ayarlanir; 0 = Ollama otomatik).
 REM set NUM_GPU=32
+
+REM Gorsel uretim (ComfyUI host'ta, scripts\start_comfyui.bat)
+set COMFY_HOST=http://127.0.0.1:8188
+set IMAGE_PROMPT_MODEL=qwen4:latest
+REM ComfyUI cikti klasoru (uretilen kopyalar alindiktan sonra buradan silinir; gorseller data\images'ta kalir)
+REM set COMFY_OUTPUT_DIR=C:\AI\ComfyUI_windows_portable\ComfyUI\output
 
 REM Sohbet basina saklama siniri
 set MAX_CHAT_TOKENS=250000

@@ -8,7 +8,9 @@ import asyncio
 import json
 import logging
 import re
+import shutil
 import subprocess
+import uuid
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -22,13 +24,13 @@ except Exception:  # pragma: no cover
 logger = logging.getLogger(__name__)
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import chat, config, files
 from ..auth_v2 import current_user
-from ..database import Chunk, Document, User, get_session
+from ..database import Chat, Chunk, Document, ModelCatalog, User, get_session
 from ..queue_manager import queue
 from ..services import model_gate
 from ..security import limiter
@@ -132,31 +134,34 @@ async def _embed(text: str) -> list[float] | None:
 
 
 async def _embed_batch(texts: list[str]) -> list[list[float] | None]:
-    """Toplu embedding — TEK /api/embed çağrısı (P2).
-
-    Ollama embed API'si liste girdi destekler; chunk başına ayrı HTTP çağrısı
-    (eski davranış) büyük belgelerde onlarca sıralı istek demekti. Toplu çağrı
-    başarısız olursa tek tek üretime düşülür.
-    """
+    """Toplu embedding — 32'lik dilimler halinde /api/embed çağrısı (P2)."""
     if not texts:
         return []
-    try:
-        async with model_gate.internal(config.EMBED_MODEL), httpx.AsyncClient(timeout=300) as client:
-            resp = await client.post(
-                f"{config.OLLAMA_HOST}/api/embed",
-                json={"model": config.EMBED_MODEL, "input": texts,
-                      "keep_alive": config.HELPER_KEEP_ALIVE},
-            )
-            resp.raise_for_status()
-            embs = resp.json().get("embeddings")
-            if isinstance(embs, list) and len(embs) == len(texts):
-                return [
-                    [float(x) for x in e] if isinstance(e, list) and e else None
-                    for e in embs
-                ]
-    except Exception:
-        logger.warning("Toplu embedding başarısız; tek tek üretime düşülüyor", exc_info=True)
-    return [await _embed(t) for t in texts]
+    out: list[list[float] | None] = []
+    batch_size = 32
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i: i + batch_size]
+        batch_embs: list[list[float] | None] | None = None
+        try:
+            async with model_gate.internal(config.EMBED_MODEL), httpx.AsyncClient(timeout=300) as client:
+                resp = await client.post(
+                    f"{config.OLLAMA_HOST}/api/embed",
+                    json={"model": config.EMBED_MODEL, "input": batch,
+                          "keep_alive": config.HELPER_KEEP_ALIVE},
+                )
+                resp.raise_for_status()
+                embs = resp.json().get("embeddings")
+                if isinstance(embs, list) and len(embs) == len(batch):
+                    batch_embs = [
+                        [float(x) for x in e] if isinstance(e, list) and e else None
+                        for e in embs
+                    ]
+        except Exception:
+            logger.warning("Toplu embedding başarısız; tek tek üretime düşülüyor", exc_info=True)
+        if batch_embs is None:
+            batch_embs = [await _embed(t) for t in batch]
+        out.extend(batch_embs)
+    return out
 
 
 def _cosine_sim(a: list[float], b: list[float]) -> float:
@@ -235,6 +240,7 @@ async def list_documents(
 async def upload_document(
     request: Request,
     file: UploadFile = File(...),
+    chat_id: str = "",
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ):
@@ -248,7 +254,7 @@ async def upload_document(
     upload_dir = Path(config.DATA_DIR) / "rag_uploads" / str(user.id)
     upload_dir.mkdir(parents=True, exist_ok=True)
     safe_name = re.sub(r"[^\w\-\.]+", "_", file.filename or "document")
-    fpath = upload_dir / safe_name
+    fpath = upload_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
     fpath.write_bytes(raw)
 
     doc = Document(
@@ -262,13 +268,36 @@ async def upload_document(
     await db.commit()
     await db.refresh(doc)
 
+    # Görseller yalnızca AKTİF model görsel yetenekliyse (o modelle) betimlenir;
+    # değilse atlanır — ikinci bir görü modeli yüklenmez.
+    vision = await _active_vision_model(db, user, chat_id)
+
     # Arka planda işle
-    asyncio.create_task(_process_document(doc.id, str(fpath), file.filename or "", raw, user.id))
+    asyncio.create_task(_process_document(doc.id, str(fpath), file.filename or "", raw, user.id, vision))
 
     return {"id": doc.id, "name": doc.name, "status": "processing"}
 
 
-async def _process_document(doc_id: int, fpath: str, filename: str, raw: bytes, user_id: int):
+async def _active_vision_model(db: AsyncSession, user: User, chat_id: str):
+    """Aktif model (sohbetin modeli > kullanıcı varsayılanı > sistem varsayılanı)
+    görsel yetenekliyse (model, num_ctx, num_gpu), değilse None."""
+    model = None
+    if chat_id:
+        model = (await db.execute(
+            select(Chat.model).where(Chat.id == chat_id, Chat.user_id == user.id)
+        )).scalar_one_or_none()
+    model = model or user.default_model or config.MODEL_NAME
+    row = (await db.execute(
+        select(ModelCatalog.is_vision, ModelCatalog.num_ctx, ModelCatalog.num_gpu)
+        .where(ModelCatalog.ollama_name == model)
+    )).first()
+    if not row or not row[0]:
+        return None
+    return model, (row[1] or config.NUM_CTX), (row[2] or 0)
+
+
+async def _process_document(doc_id: int, fpath: str, filename: str, raw: bytes, user_id: int,
+                            vision: tuple | None = None):
     """Metni çıkar → chunklara böl → embed et → DB'ye kaydet."""
     from ..database import engine
     from sqlalchemy.ext.asyncio import AsyncSession as ASession
@@ -288,9 +317,10 @@ async def _process_document(doc_id: int, fpath: str, filename: str, raw: bytes, 
                 files.process_upload, f"rag_user_{user_id}", str(doc_id), filename, raw
             )
             text = extracted.get("text", "")
-            # Görselleri metne dök (varsa ve IMAGE_TO_TEXT açıksa)
+            # Görselleri aktif (görsel yetenekli) modelle metne dök; yoksa atla.
             image_paths = extracted.get("image_paths", [])
-            if config.IMAGE_TO_TEXT and image_paths:
+            images_skipped = bool(image_paths) and vision is None
+            if vision and image_paths:
                 doc.status = "processing_images"
                 await db.commit()
                 
@@ -300,7 +330,8 @@ async def _process_document(doc_id: int, fpath: str, filename: str, raw: bytes, 
                 async with queue.slot():
                     for i, b in enumerate(b64s, 1):
                         try:
-                            desc = await chat.caption_image(b)
+                            desc = await chat.caption_image(
+                                b, model=vision[0], num_ctx=vision[1], num_gpu=vision[2])
                             if desc:
                                 parts.append(f"### Görsel {i}\n{desc}")
                         except Exception:
@@ -337,8 +368,10 @@ async def _process_document(doc_id: int, fpath: str, filename: str, raw: bytes, 
                     chunk.embedding_json = json.dumps(emb)
                 db.add(chunk)
 
-            # Görsel limiti aşıldıysa durumu uyarı etiketiyle işaretle
-            if len(image_paths) >= config.MAX_IMAGES_PER_FILE:
+            # Görseller atlandıysa / görsel limiti aşıldıysa uyarı etiketiyle işaretle
+            if images_skipped:
+                doc.status = "ready_images_skipped"
+            elif len(image_paths) >= config.MAX_IMAGES_PER_FILE:
                 doc.status = "ready_warning_images"
             else:
                 doc.status = "ready"
@@ -347,8 +380,16 @@ async def _process_document(doc_id: int, fpath: str, filename: str, raw: bytes, 
         except Exception:
             # K3: hata yutulmasın — sebep loglansın (belge adıyla)
             logger.exception("RAG belge işleme hatası (doc_id=%s, name=%s)", doc_id, filename)
-            doc.status = "error"
-            await db.commit()
+            await db.rollback()
+            doc_err = await db.get(Document, doc_id)
+            if doc_err:
+                doc_err.status = "error"
+                await db.commit()
+        finally:
+            shutil.rmtree(
+                Path(config.USERS_DIR) / f"rag_user_{user_id}" / "files" / str(doc_id),
+                ignore_errors=True,
+            )
 
 
 @router.delete("/documents/{doc_id}")
@@ -365,13 +406,17 @@ async def delete_document(
         raise HTTPException(status_code=404, detail="Belge bulunamadı")
     await db.delete(doc)
     await db.commit()
+    shutil.rmtree(
+        Path(config.USERS_DIR) / f"rag_user_{user.id}" / "files" / str(doc_id),
+        ignore_errors=True,
+    )
     return {"deleted": True}
 
 
 class QueryBody(BaseModel):
     q: str
     doc_ids: list[int] | None = None
-    top_k: int = TOP_K
+    top_k: int = Field(default=TOP_K, ge=1, le=30)
 
 
 @router.post("/query")
@@ -387,7 +432,7 @@ async def query_rag(
     stmt = (
         select(Chunk, Document.name)
         .join(Document, Chunk.document_id == Document.id)
-        .where(Document.user_id == user.id, Document.status.in_(["ready", "ready_warning_images"]))
+        .where(Document.user_id == user.id, Document.status.in_(["ready", "ready_warning_images", "ready_images_skipped"]))
     )
     if body.doc_ids:
         stmt = stmt.where(Document.id.in_(body.doc_ids))

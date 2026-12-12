@@ -1,22 +1,17 @@
-"""Yerel Ollama MCP sunucusu — Claude'dan yerel/uzak modellere delegasyon.
+"""Yerel Ollama MCP sunucusu — Claude/OpenCode'dan yerel modellere ve gorsel uretime erisim.
 
-Claude Desktop / Cowork'e stdio MCP olarak eklenir (bkz. mcp/README.md).
-Araclar:
-  * genel_sohbet    → MCP_CHAT_MODEL (vars. qwen3.6:35b-a3b-q4_K_M) — genel konular
-  * derin_analiz    → MCP_REASONER_MODEL (vars. gpt-oss:120b) — YAVAS ama guclu
-  * kod_yaz         → MCP_CODER_MODEL (vars. qwen3-coder:30b) — kodlama
-  * web_ara         → DuckDuckGo ile guncel web aramasi
-  * yerel_sohbet    → istenen herhangi bir yerel modelle tek atimlik sohbet
-  * modelleri_listele → diskteki + bellekte yuklu modeller
-  * uzaktan_sohbet  → kaydedilmis uzak Ollama baglantisindan model calistirma
-  * uzaktan_modelleri_listele → kaydedilmis uzak Ollama baglantisinin modelleri
+Claude Desktop / Cowork / OpenCode'a stdio MCP olarak eklenir (bkz. mcp/README.md).
+Araclar (yalnizca 3 tane):
+  * derin_analiz      → MCP_REASONER_MODEL (vars. qwen4:latest) — YAVAS ama guclu;
+                        uygulamanin API'sinden (GPU kuyrugu) gecer, LOCALAGENT_API_KEY gerekir
+  * modelleri_listele → diskteki + bellekte yuklu Ollama modelleri
+  * generate_image    → yerel ComfyUI ile gorsel uretir (LOCALAGENT_API_KEY gerekir)
 
 Ortam degiskenleri:
   OLLAMA_HOST          (vars. http://127.0.0.1:11434)
-  MCP_CHAT_MODEL       (vars. qwen3.6:35b-a3b-q4_K_M)
-  MCP_REASONER_MODEL   (vars. gpt-oss:120b)
-  MCP_CODER_MODEL      (vars. qwen3-coder:30b)
+  MCP_REASONER_MODEL   (vars. qwen4:latest)
   OLLAMA_CONNECTION_ID (opsiyonel) → data/ollama_connections.json'daki baglanti
+  LOCALAGENT_API_BASE / LOCALAGENT_API_KEY / IMAGE_SAVE_ROOTS
 
 Kurulum: .venv icine `pip install "mcp[cli]"` (requirements.txt icinde).
 
@@ -25,7 +20,6 @@ mcp SDK (<=1.x) FastMCP tool kaydinda annotation'lari dogrudan sinif olarak
 sorgular (issubclass(param.annotation, Context)); string annotation'lar
 TypeError ile tum arac kaydini cokertir.
 """
-import asyncio
 import json
 import os
 import re
@@ -34,15 +28,13 @@ import urllib.parse
 from pathlib import Path
 
 import httpx
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
+
+import api_chat
+import image_client
 
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
-CHAT_MODEL = os.getenv("MCP_CHAT_MODEL", "qwen3.6:35b-a3b-q4_K_M")
-REASONER_MODEL = os.getenv("MCP_REASONER_MODEL", "gpt-oss:120b")
-CODER_MODEL = os.getenv("MCP_CODER_MODEL", "qwen3-coder:30b")
-# Relay bir API baglantisidir: sirali yukleme kapisini beklemez, bu yuzden
-# model is bitince en gec bu sure icinde bellekten cikmali (panel: API_KEEP_ALIVE).
-KEEP_ALIVE = os.getenv("MCP_KEEP_ALIVE", "2m")
+REASONER_MODEL = os.getenv("MCP_REASONER_MODEL", "qwen4:latest")
 
 # Uzak baglanti env'si: "__local_default__" veya bos ise yerel Ollama kullanilir.
 OLLAMA_CONNECTION_ID = os.getenv("OLLAMA_CONNECTION_ID", "").strip()
@@ -89,22 +81,6 @@ def _resolve_connection() -> tuple[str, str | None]:
     return _default_host(), None
 
 
-def _load_remote_connection(baglanti_id: str) -> tuple[str, str | None] | None:
-    """Uzak baglanti icin (url, api_key) dondurur. Yerel id verilirse None."""
-    conns_file = _data_dir() / "ollama_connections.json"
-    try:
-        items = json.loads(conns_file.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-    item = next((i for i in items if i.get("id") == baglanti_id), None)
-    if not item or item.get("is_local"):
-        return None
-    api_key = item.get("api_key") or None
-    if OLLAMA_PROXY_FORCE:
-        return _proxy_url(item["id"]), api_key
-    return item.get("base_url", _default_host()).rstrip("/"), api_key
-
-
 # 120B buyuk olcude CPU'da calisir — uzun okuma zaman asimi sart.
 _TIMEOUT = httpx.Timeout(connect=10.0, read=3600.0, write=60.0, pool=10.0)
 
@@ -119,242 +95,22 @@ def _strip_thinking(text: str) -> str:
     return text.strip()
 
 
-async def _chat(model: str, prompt: str, system: str = "",
-                num_ctx: int = 16384,
-                base_url: str | None = None, api_key: str | None = None) -> str:
-    host = (base_url or _default_host()).rstrip("/")
-    messages = []
-    if system:
-        messages.append({"role": "system", "content": system})
-    messages.append({"role": "user", "content": prompt})
-    payload = {
-        "model": model,
-        "messages": messages,
-        "stream": False,
-        "options": {"num_ctx": num_ctx},
-        "keep_alive": KEEP_ALIVE,
-    }
-    headers = {}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-        r = await client.post(f"{host}/api/chat", json=payload, headers=headers)
-        if r.status_code != 200:
-            return f"[Ollama hatasi {r.status_code}] {r.text[:300]}"
-        data = r.json()
-        msg = data.get("message") or {}
-        # Ollama, thinking'i ayri alanda dondurebilir — nihai icerigi tercih et
-        content = (msg.get("content") or "").strip()
-        return _strip_thinking(content) or "[Bos yanit]"
-
-
-async def _list_remote_models(base_url: str, api_key: str | None) -> tuple[list[str], str | None]:
-    """Uzak/ya da yerel Ollama'dan model listesi çeker; (names, error)."""
-    headers = {}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            r = await client.get(f"{base_url.rstrip('/')}/api/tags", headers=headers)
-            if r.status_code == 401:
-                return [], "Yetkilendirme hatasi (401) — API anahtarini kontrol edin."
-            if r.status_code != 200:
-                return [], f"Ollama hatasi {r.status_code}: {r.text[:200]}"
-            return [m.get("name") for m in r.json().get("models", []) if m.get("name")], None
-    except Exception as e:
-        return [], f"Ollama'ya erisilemedi ({base_url}): {e}"
-
-
-@mcp.tool()
-async def genel_sohbet(istem: str, baglam: str = "", sistem: str = "") -> str:
-    """Ortak varsayılan Ollama bağlantısı üzerinden genel amaçlı modelle sohbet.
-
-    Günlük sorular, açıklama, özet, çeviri, yazı taslağı gibi GENEL görevler
-    için varsayılan araç budur. Kod için kod_yaz, ağır analiz için derin_analiz,
-    farklı bir uzak bağlantıdan model çalıştırmak için uzaktan_sohbet kullan.
-
-    Args:
-        istem: Kullanıcının sorusu/görevi.
-        baglam: (opsiyonel) İlgili arka plan bilgisi veya metin.
-        sistem: (opsiyonel) Sistem talimatı.
-    """
-    prompt = istem if not baglam else f"BAGLAM:\n{baglam}\n\nISTEK:\n{istem}"
-    host, key = _resolve_connection()
-    return await _chat(CHAT_MODEL, prompt, system=sistem,
-                       num_ctx=16384,
-                       base_url=host, api_key=key)
-
-
 @mcp.tool()
 async def derin_analiz(soru: str, baglam: str = "") -> str:
-    """Ortak varsayılan Ollama bağlantısı üzerinden güçlü modelle derin analiz.
+    """En guclu yerel modelle derin analiz (uygulamanin GPU kuyrugundan gecer).
 
-    Karmaşık analiz, çok adımlı planlama, zor matematik/mantık soruları için.
-    UYARI: Model büyük ölçüde CPU'da çalışabilir — yanıt DAKİKALAR sürebilir.
-    Basit sorular için bunu KULLANMA.
+    Karmasik analiz, cok adimli planlama, zor matematik/mantik sorulari icin.
+    UYARI: Model buyuk olcude CPU'da calisabilir — yanit DAKIKALAR surebilir; baska bir
+    model ya da gorsel isi surerken sirada beklemesi gerekebilir (en cok birkac dakika,
+    sonra "Sirada bekleme suresi doldu" doner). Basit sorular icin bunu KULLANMA.
 
     Args:
-        soru: Analiz edilecek soru/görev.
-        baglam: (opsiyonel) İlgili arka plan bilgisi, veri veya kod.
+        soru: Analiz edilecek soru/gorev.
+        baglam: (opsiyonel) Ilgili arka plan bilgisi, veri veya kod.
     """
     prompt = soru if not baglam else f"BAGLAM:\n{baglam}\n\nSORU/GOREV:\n{soru}"
-    host, key = _resolve_connection()
-    return await _chat(REASONER_MODEL, prompt, num_ctx=16384,
-                       base_url=host, api_key=key)
-
-
-@mcp.tool()
-async def kod_yaz(gorev: str, kod_baglami: str = "", dil: str = "") -> str:
-    """Ortak varsayılan Ollama bağlantısı üzerinden kod üretir/duzeltir/refactor eder.
-
-    Args:
-        gorev: Ne yapılacağı (özellik, hata düzeltme, refactor tarifi).
-        kod_baglami: (opsiyonel) Mevcut kod, dosya içerikleri, hata çıktısı.
-        dil: (opsiyonel) Hedef dil/çerçeve (örn. "python", "react+ts").
-    """
-    system = ("Sen uzman bir yazilimcisin. Eksiksiz, calisir ve temiz kod yaz. "
-              "Kod bloklarini dil etiketiyle bicimlendir; kisa kurulum/kullanim notu ekle.")
-    parts = []
-    if dil:
-        parts.append(f"HEDEF DIL/CERCEVE: {dil}")
-    if kod_baglami:
-        parts.append(f"MEVCUT KOD/BAGLAM:\n{kod_baglami}")
-    parts.append(f"GOREV:\n{gorev}")
-    host, key = _resolve_connection()
-    return await _chat(CODER_MODEL, "\n\n".join(parts), system=system,
-                       num_ctx=16384,
-                       base_url=host, api_key=key)
-
-
-@mcp.tool()
-async def web_ara(sorgu: str, sonuc_sayisi: int = 5) -> str:
-    """DuckDuckGo ile internette guncel arama yapar (sonuc + URL listesi).
-
-    Guncel olaylar, fiyatlar, haberler, surum bilgileri, tarihler gibi
-    egitim verisinde olmayabilecek konularda KULLAN. Yanitinda bilgiyi
-    verdigin URL'lere atif yaparak aktar.
-
-    Args:
-        sorgu: Aranacak ifade (kisa ve odakli; kullanici dilinde).
-        sonuc_sayisi: Donderilecek sonuc sayisi (varsayilan 5, en fazla 10).
-    """
-    n = max(1, min(int(sonuc_sayisi or 5), 10))
-    q = (sorgu or "").strip()
-    if not q:
-        return "Bos arama sorgusu."
-
-    def _sync():
-        DDGS = None
-        try:
-            from ddgs import DDGS as _D
-            DDGS = _D
-        except Exception:
-            try:
-                from duckduckgo_search import DDGS as _D2
-                DDGS = _D2
-            except Exception:
-                return None
-        items = []
-        try:
-            # timeout: DNS/ag takilursa istek sonsuza kadar askida kalmasin
-            with DDGS(timeout=10) as d:
-                for r in d.text(q, region="tr-tr", safesearch="moderate", max_results=n):
-                    url = r.get("href") or r.get("url") or ""
-                    if url:
-                        items.append((r.get("title", ""), url, r.get("body", "")))
-        except Exception as e:
-            return f"[Arama hatasi] {e}"
-        return items
-
-    try:
-        res = await asyncio.wait_for(asyncio.to_thread(_sync), timeout=30.0)
-    except asyncio.TimeoutError:
-        return "[Arama hatasi] Zaman asimi (30 sn) — ag cok yavas olabilir."
-    if res is None:
-        return ("Arama paketi kurulu degil (ddgs). Kurulum: "
-                '.venv\\Scripts\\pip install "ddgs>=9.0.0"')
-    if isinstance(res, str):
-        return res
-    if not res:
-        return f"'{q}' icin web sonucu bulunamadi."
-    lines = [f"'{q}' icin web sonuclari:"]
-    for i, (title, url, body) in enumerate(res, 1):
-        lines.append(f"\n[{i}] {title}\nURL: {url}\n{(body or '')[:300]}")
-    lines.append("\n(Yanitinda bu kaynaklari numarayla atif yap; kaynaksiz bilgi verme.)")
-    return "\n".join(lines)
-
-
-@mcp.tool()
-async def yerel_sohbet(istem: str, model: str = "", sistem: str = "") -> str:
-    """Ortak varsayılan Ollama bağlantısı üzerinden herhangi bir modelle üretim.
-
-    Args:
-        istem: Kullanıcı istemi.
-        model: Ollama model adı — ZORUNLU. Bilmiyorsan once modelleri_listele
-               cagir ve listedeki adlardan birini aynen kullan.
-        sistem: (opsiyonel) Sistem talimatı.
-    """
-    if not model:
-        return ("Model adi gerekli — once modelleri_listele aracini cagirip "
-                "listedeki bir adla tekrar dene.")
-    host, key = _resolve_connection()
-    names, err = await _list_remote_models(host, key)
-    if err:
-        return err
-    base = model.split(":")[0]
-    if model not in names and not any(n and n.startswith(base + ":") for n in names):
-        avail = ", ".join(n for n in names if n)[:300]
-        return (f"Model bulunamadi: '{model}'. Kurulu modeller: {avail}. "
-                "Tam adla (etiket dahil) tekrar dene.")
-    return await _chat(model, istem, system=sistem, num_ctx=8192,
-                       base_url=host, api_key=key)
-
-
-@mcp.tool()
-async def uzaktan_sohbet(baglanti_id: str, istem: str, model: str = "", sistem: str = "") -> str:
-    """Kaydedilmis uzak Ollama baglantisindan herhangi bir modelle tek atimlik uretim.
-
-    Args:
-        baglanti_id: data/ollama_connections.json icindeki baglanti kimligi.
-        istem: Kullanici istemi.
-        model: Ollama model adi — ZORUNLU. Bilmiyorsan once
-               uzaktan_modelleri_listele aracini cagir.
-        sistem: (opsiyonel) Sistem talimati.
-    """
-    if not baglanti_id or not model:
-        return "baglanti_id ve model adi zorunlu."
-    resolved = _load_remote_connection(baglanti_id)
-    if resolved is None:
-        return f"Baglanti bulunamadi veya yerel baglanti: '{baglanti_id}'."
-    host, key = resolved
-    names, err = await _list_remote_models(host, key)
-    if err:
-        return err
-    base = model.split(":")[0]
-    if model not in names and not any(n and n.startswith(base + ":") for n in names):
-        avail = ", ".join(n for n in names if n)[:300]
-        return (f"Model bulunamadi: '{model}'. Kurulu modeller: {avail}.")
-    return await _chat(model, istem, system=sistem, num_ctx=8192,
-                       base_url=host, api_key=key)
-
-
-@mcp.tool()
-async def uzaktan_modelleri_listele(baglanti_id: str) -> str:
-    """Kaydedilmis uzak Ollama baglantisindaki modelleri listeler.
-
-    Args:
-        baglanti_id: data/ollama_connections.json icindeki baglanti kimligi.
-    """
-    if not baglanti_id:
-        return "baglanti_id zorunlu."
-    resolved = _load_remote_connection(baglanti_id)
-    if resolved is None:
-        return f"Baglanti bulunamadi veya yerel baglanti: '{baglanti_id}'."
-    host, key = resolved
-    names, err = await _list_remote_models(host, key)
-    if err:
-        return err
-    return f"Uzak baglanti ({host}) modelleri:\n" + "\n".join(f"  - {n}" for n in names)
+    text = await api_chat.chat(REASONER_MODEL, prompt)
+    return _strip_thinking(text) or "[Bos yanit]"
 
 
 @mcp.tool()
@@ -383,6 +139,27 @@ async def modelleri_listele() -> str:
     except Exception as e:
         return f"Ollama'ya erisilemedi ({host}): {e}"
     return "\n".join(out)
+
+
+@mcp.tool(structured_output=False)
+async def generate_image(prompt: str, preset: str = "auto", aspect: str | None = None,
+                         quality: str = "quality", delivery: str | None = None,
+                         save_dir: str | None = None) -> list:
+    """Yerel ComfyUI ile görsel üretir (Z-Image, Qwen-Image 2.1…).
+
+    prompt: görselin tarifi (istenen dilde; ayrı bir uzman model prompt'u yazar).
+    preset: 'auto' (önerilen) ya da zimage/qwen/qwen21 — izin yoksa hata döner.
+    aspect: 1:1, 3:4, 4:3, 16:9, 9:16. quality: fast | quality | max.
+    delivery: file | inline | both (boşsa API anahtarının profili).
+    save_dir: yalnızca IMAGE_SAVE_ROOTS içindeki klasörlere yazılır; boşsa dosya yazılmaz.
+    Dönüş: her zaman metin (URL, seed, preset); inline/both ise ek olarak önizleme görseli.
+    """
+    res = await image_client.generate(prompt, preset=preset, aspect=aspect, quality=quality,
+                                      delivery=delivery, save_dir=save_dir)
+    out: list = [res.text]
+    if res.preview:
+        out.append(Image(data=res.preview, format="webp"))
+    return out
 
 
 class _BearerGuard:
@@ -473,7 +250,7 @@ if __name__ == "__main__":
                 pass
             return JSONResponse({"status": "ok", "service": "yerel-ollama-mcp",
                                  "ollama": ollama_ok, "host": active_host,
-                                 "tools": 8})
+                                 "tools": 3})
 
         app.router.routes.append(Route("/healthz", _healthz, methods=["GET"]))
 

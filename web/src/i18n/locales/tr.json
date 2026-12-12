@@ -4,6 +4,39 @@
     "loading": "Yükleniyor...",
     "appName": "LocalAgent"
   },
+  "common": {
+    "confirm": "Onayla",
+    "cancel": "İptal",
+    "delete": "Sil",
+    "save": "Kaydet",
+    "close": "Kapat",
+    "search": "Ara",
+    "loading": "Yükleniyor...",
+    "error": "Hata",
+    "success": "Başarılı"
+  },
+  "nav": {
+    "overview": "Genel Bakış",
+    "system": "Sistem Monitörü",
+    "chat": "Sohbet",
+    "studio": "Stüdyo",
+    "translate": "Çeviri",
+    "models": "Modeller",
+    "storage": "Modeller & Depolama",
+    "mcp": "MCP Server",
+    "apikeys": "API Bağlantıları",
+    "logs": "Loglar",
+    "users": "Kullanıcılar",
+    "docs": "Dokümantasyon",
+    "settings": "Ayarlar",
+    "groupWorkspace": "ÇALIŞMA ALANI",
+    "groupConnect": "BAĞLANTI & API",
+    "groupAdmin": "YÖNETİM",
+    "collapseNav": "Menüyü daralt",
+    "expandNav": "Menüyü genişlet",
+    "sessionActive": "Oturum aktif",
+    "commandsShortcut": "Komutlar"
+  },
   "auth": {
     "login": "Giriş Yap",
     "register": "Kayıt Ol",
@@ -56,6 +89,7 @@
     "copy": "Kopyala",
     "copied": "Kopyalandı!",
     "rawMarkdown": "Ham Markdown",
+    "renderedMarkdown": "Biçimlendirilmiş Görünüm",
     "queuePosition": "Önünde {{count}} istek var",
     "tokenBudget": "{{used}}/{{max}} token",
     "tokenWarning": "Token limitine yaklaşıldı. Yeni sohbet açmayı düşünün.",
@@ -79,6 +113,7 @@
     "compactHint": "Eski mesajları sürekli özete katarak bağlam penceresini küçültür",
     "quickSettings": {
       "title": "Hızlı Ayarlar",
+      "shortTitle": "Ayarlar",
       "chatModel": "Sohbet Modeli",
       "visionModel": "Görü (Vision) Modeli",
       "genParams": "Üretim Parametreleri",
@@ -89,8 +124,6 @@
       "temperature": "Yaratıcılık",
       "topP": "Çeşitlilik",
       "vramWarn": "Yüksek değer yavaşlatır / VRAM sorununa yol açabilir",
-      "captionModel": "Caption (Görü) Modeli",
-      "captionHint": "Yüklenen görseller bu modelle metne dökülür.",
       "persona": "Persona / Sistem Promptu",
       "personaPlaceholder": "Modelin bu sohbetteki rolü/kuralları (örn. 'Kıdemli Python mentoru gibi davran')…"
     },
@@ -98,7 +131,7 @@
       "used": "kullanıldı",
       "contextWindow": "Bağlam penceresi",
       "vramWarn": "Yüksek değerler yanıt süresini uzatabilir / VRAM sorununa yol açabilir",
-      "settingsHint": "Diğer parametreler için sağ üst köşedeki ayarlar ikonuna tıkla"
+      "settingsHint": "Diğer parametreler için sağ üstteki Araçlar panelini açın"
     },
     "status": {
       "summarized": "Geçmiş özetlendi",
@@ -106,7 +139,9 @@
       "fileReady": "Dosya hazır",
       "connectionError": "Bağlantı hatası",
       "uploadError": "Yükleme hatası",
-      "uploadFailed": "Dosya yüklenemedi"
+      "uploadFailed": "Dosya yüklenemedi",
+      "noVision": "Seçili modelin görsel desteği yok",
+      "imagesIgnored": "Seçili modelin görsel desteği yok — {{count}} görsel yok sayıldı, yalnızca metin kullanılacak"
     },
     "webSearch": "Web araması",
     "sidebar": {
@@ -123,7 +158,17 @@
       "subtitle": "Yeni bir sohbet başlatın.",
       "createFailed": "Sohbet oluşturulamadı",
       "summaryCount": "Özetlenme sayısı",
-      "badge": "Yerel · Gizli · Senin donanımında"
+      "badge": "Yerel · Gizli · Senin donanımında",
+      "prompts": {
+        "code": "Kod İncelemesi",
+        "codeText": "Bu kodu performans ve okunabilirlik açısından incele ve iyileştir.",
+        "architecture": "Mimari Tasarım",
+        "architectureText": "Bu özellik için temiz, ölçeklenebilir bir mimari öner.",
+        "debug": "Hata Ayıklama",
+        "debugText": "Bu hatanın kök nedenini bulmama ve düzeltmeme yardım et.",
+        "summarize": "Belge Özetle",
+        "summarizeText": "Eklediğim belgeyi ana maddelerle özetle."
+      }
     },
     "attachment": {
       "images": "görsel",
@@ -149,7 +194,10 @@
       "noChats": "Sohbet yok",
       "sources": "kaynak"
     },
-    "knowledgeBase": "Bilgi Tabanı"
+    "knowledgeBase": "Bilgi Tabanı",
+    "knowledgeBaseShort": "Bilgi",
+    "promptsShort": "İstemler",
+    "bookmarksShort": "Yer İmi"
   },
   "model": {
     "selector": "Model seç",
@@ -275,7 +323,10 @@
         "hour": "sa",
         "minute": "dk",
         "second": "sn"
-      }
+      },
+      "model_name": "Model Adı",
+      "vram_usage": "VRAM Kullanımı",
+      "gpu_usage": "GPU Kullanımı"
     }
   }
 }

@@ -27,8 +27,26 @@ DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH}"
 engine = create_async_engine(
     DATABASE_URL,
     echo=False,
-    connect_args={"check_same_thread": False},
+    connect_args={"check_same_thread": False, "timeout": 30},
 )
+
+
+def configure_sqlite_engine(eng) -> None:
+    """Her SQLite bağlantısında WAL, FK ve busy_timeout PRAGMA'larını uygular."""
+    @event.listens_for(eng.sync_engine, "connect")
+    def _on_connect(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=15000")
+            cursor.execute("PRAGMA temp_store=MEMORY")
+        finally:
+            cursor.close()
+
+
+configure_sqlite_engine(engine)
 
 async_session_maker = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -59,6 +77,9 @@ class User(Base):
     last_login_at = Column(DateTime(timezone=True), nullable=True)
     failed_attempts = Column(Integer, nullable=False, default=0)
     locked_until = Column(DateTime(timezone=True), nullable=True)
+    can_generate_images = Column(Boolean, nullable=False, default=False, server_default="0")
+    can_nsfw_images = Column(Boolean, nullable=False, default=False, server_default="0")
+    allowed_image_presets = Column(Text, nullable=True)  # NULL=varsayilan kume, ''=hicbiri, 'a,b'=liste
 
     chats = relationship("Chat", back_populates="user", cascade="all, delete-orphan")
     sessions = relationship("Session", back_populates="user", cascade="all, delete-orphan")
@@ -123,6 +144,8 @@ class Message(Base):
     tool_calls_json = Column(Text, nullable=True)  # asistanin arac cagrilari (JSON)
     kind = Column(String(32), nullable=True)       # web_context | tool_result | None
     thinking = Column(Text, nullable=True)         # modelin dusunme sureci (reasoning)
+    bookmarked = Column(Boolean, nullable=False, default=False, server_default="0")
+    eval_ms = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     chat = relationship("Chat", back_populates="messages")
@@ -208,6 +231,8 @@ class Project(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     name = Column(String(120), nullable=False)
     description = Column(Text, nullable=True)
+    system_prompt = Column(Text, nullable=True)
+    color = Column(String(24), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -233,6 +258,27 @@ class ProjectDocument(Base):
 
     __table_args__ = (
         Index("ix_project_docs_pd", "project_id", "document_id", unique=True),
+    )
+
+
+class PromptTemplate(Base):
+    """Kisisel istem sablonlari ve yeniden kullanilabilir personalar."""
+    __tablename__ = "prompts"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(120), nullable=False)
+    shortcut = Column(String(32), nullable=True)  # leading '/' olmadan tetikleyici
+    content = Column(Text, nullable=False)
+    category = Column(String(48), nullable=True)
+    is_system = Column(Boolean, nullable=False, default=False, server_default="0")
+    pinned = Column(Boolean, nullable=False, default=False, server_default="0")
+    use_count = Column(Integer, nullable=False, default=0, server_default="0")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        Index("ix_prompts_user_shortcut", "user_id", "shortcut"),
     )
 
 
@@ -262,6 +308,52 @@ class AuditLog(Base):
     ip = Column(String(64), nullable=True)
     action = Column(String(64), nullable=False, index=True)
     detail = Column(Text, nullable=True)
+
+
+class GeneratedImage(Base):
+    """Gorsel uretim isi + sonucu (ComfyUI). Dosyalar DATA_DIR/images altinda."""
+    __tablename__ = "generated_images"
+
+    id = Column(String(36), primary_key=True)  # uuid4().hex
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    chat_id = Column(String(36), nullable=True)
+    status = Column(String(16), nullable=False, default="queued")  # queued|running|done|error|cancelled
+    preset = Column(String(16), nullable=True)      # None = auto (uretici secer)
+    quality = Column(String(16), nullable=False, default="quality")
+    aspect = Column(String(8), nullable=True)
+    user_prompt = Column(Text, nullable=False)
+    final_prompt = Column(Text, nullable=True)
+    negative_prompt = Column(Text, nullable=True)
+    title = Column(String(120), nullable=True)
+    seed = Column(BigInteger, nullable=True)
+    width = Column(Integer, nullable=True)
+    height = Column(Integer, nullable=True)
+    loras_json = Column(Text, nullable=True)
+    workflow_json = Column(Text, nullable=True)
+    file_path = Column(String(512), nullable=True)   # DATA_DIR'e gore posix yol
+    thumb_path = Column(String(512), nullable=True)
+    error = Column(Text, nullable=True)
+    nsfw = Column(Boolean, nullable=False, default=False)        # istekteki izin
+    skip_craft = Column(Boolean, nullable=False, default=False)  # prompt oldugu gibi
+    elapsed_ms = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    # Duzenleme: mode='edit' isler kaynak gorsel(ler)den uretilir.
+    mode = Column(String(16), nullable=False, default="generate", server_default="generate")
+    source_json = Column(Text, nullable=True)   # [{"kind": "image"|"upload", "id": ...}]
+    parent_id = Column(String(36), nullable=True, index=True)  # duzenlenen GeneratedImage
+
+
+class ImageUpload(Base):
+    """Duzenleme icin kullanicinin yukledigi kaynak gorsel (DATA_DIR/images/<user>/uploads)."""
+    __tablename__ = "image_uploads"
+
+    id = Column(String(36), primary_key=True)  # uuid4().hex
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    file_path = Column(String(512), nullable=False)
+    width = Column(Integer, nullable=False)
+    height = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
 
 
 class Settings(Base):
@@ -360,17 +452,19 @@ async def init_db() -> None:
             ))
         except Exception:
             pass  # documents tablosu henüz yoksa sorun değil
+        # Sunucu yeniden basladiginda yarim kalan gorsel isleri takili kalmasin.
+        try:
+            await conn.execute(text(
+                "UPDATE generated_images SET status='error', error='Sunucu yeniden başladı' "
+                "WHERE status IN ('queued','running')"
+            ))
+        except Exception:
+            pass  # tablo henuz yoksa sorun degil
         # Model bazlı ayar kolonları (eski DB'lere ekleme — SQLite additive ALTER)
-        for _ddl in (
-            "ALTER TABLE models ADD COLUMN num_ctx INTEGER",
-            "ALTER TABLE models ADD COLUMN num_gpu INTEGER",
-            "ALTER TABLE models ADD COLUMN tune_auto BOOLEAN NOT NULL DEFAULT 1",
-        ):
-            try:
-                await conn.execute(text(_ddl))
-            except Exception:
-                pass  # kolon zaten var
+        await _add_missing_columns(conn)
+        await conn.run_sync(lambda sc: Base.metadata.tables["prompts"].create(sc, checkfirst=True))
     await _seed_model_catalog()
+    await _ensure_strata_catalog()
     await _sync_default_model()
     await _update_tool_capabilities()
     # Otomatik moddaki modellerde num_ctx/num_gpu override'ı tutulmaz (bkz. model_tuner)
@@ -382,18 +476,47 @@ async def init_db() -> None:
         _log.getLogger(__name__).warning("Model auto-tune atlandı", exc_info=True)
 
 
+async def _add_missing_columns(conn) -> None:
+    """Eski DB'lere eksik kolonlari ekler (SQLite additive ALTER; var olan kolon sessizce atlanir)."""
+    for ddl in (
+        "ALTER TABLE models ADD COLUMN num_ctx INTEGER",
+        "ALTER TABLE models ADD COLUMN num_gpu INTEGER",
+        "ALTER TABLE models ADD COLUMN tune_auto BOOLEAN NOT NULL DEFAULT 1",
+        "ALTER TABLE users ADD COLUMN can_generate_images BOOLEAN NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN can_nsfw_images BOOLEAN NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN allowed_image_presets TEXT",
+        "ALTER TABLE messages ADD COLUMN bookmarked BOOLEAN NOT NULL DEFAULT 0",
+        "ALTER TABLE messages ADD COLUMN eval_ms INTEGER",
+        "ALTER TABLE projects ADD COLUMN system_prompt TEXT",
+        "ALTER TABLE projects ADD COLUMN color VARCHAR(24)",
+        "ALTER TABLE generated_images ADD COLUMN mode VARCHAR(16) NOT NULL DEFAULT 'generate'",
+        "ALTER TABLE generated_images ADD COLUMN source_json TEXT",
+        "ALTER TABLE generated_images ADD COLUMN parent_id VARCHAR(36)",
+    ):
+        try:
+            await conn.execute(text(ddl))
+        except Exception:
+            pass  # kolon zaten var
+
+
 async def _update_tool_capabilities() -> None:
-    """Ollama /api/show ile modellerin tools destegini gunceller. Erisilemezse dokunmaz."""
+    """Ollama /api/show ile modellerin tools/vision destegini gunceller. Erisilemezse dokunmaz."""
     import httpx
     from sqlalchemy import select
     try:
         async with async_session_maker() as session:
             models = (await session.execute(select(ModelCatalog))).scalars().all()
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                for m in models:
+            # Strata modelleri Ollama'da yok: /api/show onlari "tools yok" diye isaretlemesin.
+            models = [m for m in models if m.ollama_name not in config.STRATA_MODELS]
+            if not models:
+                return
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                async def _probe(m: ModelCatalog) -> None:
                     try:
-                        r = await client.post(f"{config.OLLAMA_HOST}/api/show",
-                                              json={"model": m.ollama_name})
+                        r = await client.post(
+                            f"{config.OLLAMA_HOST}/api/show",
+                            json={"model": m.ollama_name},
+                        )
                         if r.status_code == 200:
                             data = r.json()
                             caps = data.get("capabilities", []) or []
@@ -402,8 +525,14 @@ async def _update_tool_capabilities() -> None:
                                 or ("{{ .Tools }}" in tmpl) or ("{{- .Tools" in tmpl)
                             if m.supports_tools != supports:
                                 m.supports_tools = supports
+                            # Görsel yetenek: Ollama 'vision' diyorsa işaretle (admin'in
+                            # elle açtığını kapatma — yalnızca yükselt).
+                            if "vision" in caps and not m.is_vision:
+                                m.is_vision = True
                     except Exception:
                         pass
+
+                await asyncio.gather(*(_probe(m) for m in models))
             await session.commit()
     except Exception:
         pass
@@ -421,18 +550,11 @@ _MANAGED_CATALOG = [
         "speed": 4, "is_default": True, "is_vision": False, "enabled": True, "internal": False,
     },
     {
-        "ollama_name": "gpt-oss:120b",
-        "name_i18n_json": '{"tr": "Mergen", "en": "Mergen"}',
-        "desc_i18n_json": '{"tr": "Derin muhakeme ve çok adımlı planlama uzmanı; en güçlü ama yavaş. Karmaşık analiz için.", "en": "Deep reasoning and multi-step planning specialist; most capable but slow. For complex analysis."}',
-        "strengths_json": '["Derin muhakeme", "Planlama"]',
-        "speed": 1, "is_default": False, "is_vision": False, "enabled": True, "internal": False,
-    },
-    {
-        "ollama_name": "qwen3-coder:30b",
-        "name_i18n_json": '{"tr": "Kayra", "en": "Kayra"}',
-        "desc_i18n_json": '{"tr": "Kod yazma, hata ayıklama, refactor ve agentic kod görevleri. Hızlı (MoE).", "en": "Code generation, debugging, refactoring and agentic coding tasks. Fast (MoE)."}',
-        "strengths_json": '["Kod", "Agentic", "Hız"]',
-        "speed": 4, "is_default": False, "is_vision": False, "enabled": True, "internal": False,
+        "ollama_name": "qwen4:latest",
+        "name_i18n_json": '{"tr": "Qwen 4", "en": "Qwen 4"}',
+        "desc_i18n_json": '{"tr": "En güçlü model: kod yazma, hata ayıklama, agentic görevler, muhakeme ve görsel anlama. Düşünebilir (MoE).", "en": "Most capable model: coding, debugging, agentic tasks, reasoning and vision. Thinking-capable (MoE)."}',
+        "strengths_json": '["Kod", "Agentic", "Muhakeme", "Görsel"]',
+        "speed": 3, "is_default": False, "is_vision": True, "enabled": True, "internal": False,
     },
     {
         "ollama_name": "qwen3-vl:30b-a3b-instruct",
@@ -451,9 +573,9 @@ _MANAGED_CATALOG = [
     {
         "ollama_name": "qwen3-vl:8b",
         "name_i18n_json": '{"tr": "Görü Mini", "en": "Vision Mini"}',
-        "desc_i18n_json": '{"tr": "Dahili görsel→metin (caption): yüklenen görselleri otomatik betimler.", "en": "Internal image-to-text (caption): automatically describes uploaded images."}',
-        "strengths_json": '["Görsel→metin", "Hız"]',
-        "speed": 5, "is_default": False, "is_vision": True, "enabled": True, "internal": True,
+        "desc_i18n_json": '{"tr": "Hafif görsel anlama: ekran görüntüsü, fotoğraf ve belge görselleri. Hızlı.", "en": "Lightweight visual understanding: screenshots, photos and document images. Fast."}',
+        "strengths_json": '["Görsel analiz", "Hız"]',
+        "speed": 5, "is_default": False, "is_vision": True, "enabled": True, "internal": False,
     },
 ]
 
@@ -461,7 +583,7 @@ _MANAGED_CATALOG = [
 _DEFAULT_CATALOG = _MANAGED_CATALOG
 
 # Artik kaldirilmis (Ollama'dan silinmis) modeller — secicide gorunup hata vermesin.
-_REMOVED_MODELS = ("qwen3:32b", "qwen2.5-coder:32b", "devstral:24b")
+_REMOVED_MODELS = ("qwen3:32b", "qwen2.5-coder:32b", "devstral:24b", "qwen3.8:latest", "qwen3-coder:30b", "gpt-oss:120b")
 
 # Senkronda mevcut satirda guncellenecek alanlar (enabled/is_default admin'e birakilir).
 _SYNC_FIELDS = ("name_i18n_json", "desc_i18n_json", "strengths_json", "speed", "is_vision", "internal")
@@ -488,6 +610,37 @@ async def _seed_model_catalog() -> None:
         session.add(Settings(key="catalog_seeded", value="true"))
         await session.commit()
         await _backfill_vision_flags(session)
+
+
+async def _ensure_strata_catalog() -> None:
+    """config.STRATA_MODELS'teki Strata modellerini katalogda yoksa ekler (tools destekli,
+    gorselsiz). Mevcut satira dokunmaz: admin adini/aktifligini panelden degistirebilir."""
+    if not config.STRATA_ENABLED:
+        return
+    from sqlalchemy import select
+    async with async_session_maker() as session:
+        existing = set((await session.execute(
+            select(ModelCatalog.ollama_name).where(ModelCatalog.ollama_name.in_(list(config.STRATA_MODELS)))
+        )).scalars().all())
+        added = False
+        for name, spec in config.STRATA_MODELS.items():
+            if name in existing:
+                continue
+            title = spec.get("title", name)
+            desc = spec.get("desc", "")
+            session.add(ModelCatalog(
+                ollama_name=name,
+                name_i18n_json=json.dumps({"tr": title, "en": title}, ensure_ascii=False),
+                desc_i18n_json=json.dumps({"tr": desc, "en": desc}, ensure_ascii=False),
+                strengths_json=json.dumps(["Hız", "Kod", "Agentic", "Uzun bağlam"], ensure_ascii=False),
+                speed=5, is_default=False, is_vision=False, enabled=True, internal=False,
+                # Strata 128K baglami KV'yi kendisi yonetir (int8, 32K yerlesik): web sohbette
+                # Ollama modellerinden daha genis pencere ucuzdur. num_gpu Strata'da yok sayilir.
+                supports_tools=True, tune_auto=False, num_ctx=65536,
+            ))
+            added = True
+        if added:
+            await session.commit()
 
 
 async def _backfill_vision_flags(session=None) -> None:

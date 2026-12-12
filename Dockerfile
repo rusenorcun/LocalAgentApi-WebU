@@ -27,6 +27,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY alembic.ini ./
 COPY alembic/ ./alembic/
 COPY server/ ./server/
+# Depolama raporu (server/services/storage_report.py) preset<->dosya eslesmesi icin manifesti okur.
+COPY scripts/comfy_models.json ./scripts/comfy_models.json
+
 
 # MCP HTTP relay (admin panelinden başlatılan alt süreç, bkz.
 # server/services/mcp_manager.py). Docker'da docker-compose.yml içindeki

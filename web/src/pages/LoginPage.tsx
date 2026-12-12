@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Eye, EyeOff } from 'lucide-react'
+import { Eye, EyeOff, ArrowLeft } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { login, register } from '../api/auth'
 
@@ -18,12 +18,6 @@ function passwordScore(p: string): number {
 
 const strengthColors = ['var(--error)', 'var(--warning)', 'var(--info)', 'var(--success)']
 const strengthLabels = ['weakPassword', 'fairPassword', 'strongPassword', 'veryStrongPassword']
-
-const inputStyle: React.CSSProperties = {
-  width: '100%', padding: '12px 14px', border: '1px solid var(--border)',
-  background: 'var(--bg)', color: 'var(--text)', borderRadius: 11,
-  fontSize: 14, outline: 'none', transition: 'border-color .15s',
-}
 
 export default function LoginPage() {
   const { t } = useTranslation()
@@ -65,90 +59,97 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="relative min-h-[100dvh] grid place-items-center p-6 overflow-hidden"
-         style={{ background: 'var(--bg)' }}>
-      {/* Arka plan efektleri (NewDesing) */}
-      <div className="absolute inset-0 pointer-events-none"
-           style={{ background: 'radial-gradient(circle at 50% 30%, rgba(99,102,241,.16), transparent 60%)' }} />
-      <div className="absolute inset-0 pointer-events-none opacity-40 grid-bg" />
-      <div className="absolute pointer-events-none"
-           style={{ top: '10%', left: '12%', width: 360, height: 360, borderRadius: '50%',
-                    background: 'radial-gradient(circle, rgba(167,139,250,.28), transparent 70%)',
-                    filter: 'blur(18px)', animation: 'floatC 16s ease-in-out infinite' }} />
-      <div className="absolute pointer-events-none"
-           style={{ bottom: '6%', right: '14%', width: 340, height: 340, borderRadius: '50%',
-                    background: 'radial-gradient(circle, rgba(99,102,241,.24), transparent 70%)',
-                    filter: 'blur(18px)', animation: 'floatB 20s ease-in-out infinite' }} />
+    <div
+      className="relative min-h-[100dvh] grid place-items-center pt-16 pb-6 px-4 sm:p-6 overflow-hidden"
+      style={{ background: 'var(--bg)' }}
+    >
+      <div className="absolute inset-0 pointer-events-none arch-grid opacity-70" />
+
+      <button
+        type="button"
+        onClick={() => navigate('/')}
+        className="pm-btn-ghost absolute top-5 left-5 z-10 px-3 py-1.5 text-xs"
+        style={{ background: 'var(--surface)' }}
+      >
+        <ArrowLeft size={14} /> Ana sayfa
+      </button>
 
       <motion.div
         animate={shake ? { x: [0, -10, 10, -8, 8, -5, 5, 0] } : {}}
         transition={{ duration: 0.5 }}
-        className="relative z-10 w-full max-w-[390px]"
-        style={{ animation: 'fadeUp .6s both' }}
+        className="relative z-10 w-full max-w-[400px] anim-fade-up"
       >
         {/* Logo + başlık */}
-        <div className="flex flex-col items-center gap-3.5 mb-7">
-          <div className="logo-tile"
-               style={{ width: 52, height: 52, borderRadius: 14, fontSize: 22,
-                        boxShadow: '0 10px 30px -8px var(--glow)' }}>›_</div>
+        <div className="flex flex-col items-center gap-3 mb-7">
+          <div className="logo-tile" style={{ width: 44, height: 44, fontSize: 18 }}>
+            ›_
+          </div>
           <div className="text-center">
-            <div className="text-[22px] font-bold" style={{ color: 'var(--text)', letterSpacing: '-.02em' }}>
+            <h1
+              className="text-[24px] font-bold m-0"
+              style={{ color: 'var(--text)', letterSpacing: '-.02em' }}
+            >
               {isRegister ? t('auth.registerTitle') : t('auth.loginTitle')}
-            </div>
-            <div className="text-sm mt-1" style={{ color: 'var(--text-2)' }}>
+            </h1>
+            <p className="text-sm mt-1 mb-0" style={{ color: 'var(--text-2)' }}>
               {isRegister ? t('auth.subtitleRegister') : t('auth.subtitleLogin')}
-            </div>
+            </p>
           </div>
         </div>
 
         {/* Kart */}
-        <div className="rounded-[18px] p-6"
-             style={{ background: 'var(--surface)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-lg)' }}>
+        <div className="pm-card p-6" style={{ boxShadow: 'var(--shadow-lg)' }}>
           <form onSubmit={submit}>
-            {/* Kullanıcı adı */}
-            <label className="block text-[13px] font-medium mb-1.5" style={{ color: 'var(--text-2)' }}>
+            <label
+              className="block text-[12.5px] font-medium mb-1.5"
+              style={{ color: 'var(--text-2)' }}
+            >
               {t('auth.username')}
             </label>
             <input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              style={{ ...inputStyle, marginBottom: 18 }}
-              onFocus={(e) => (e.target.style.borderColor = 'var(--accent)')}
-              onBlur={(e) => (e.target.style.borderColor = 'var(--border)')}
+              className="pm-input mb-4"
               autoComplete="username"
               spellCheck={false}
               required
             />
 
-            {/* Şifre */}
-            <label className="block text-[13px] font-medium mb-1.5" style={{ color: 'var(--text-2)' }}>
+            <label
+              className="block text-[12.5px] font-medium mb-1.5"
+              style={{ color: 'var(--text-2)' }}
+            >
               {t('auth.password')}
             </label>
-            <div className="relative" style={{ marginBottom: isRegister && password ? 8 : 20 }}>
+            <div className="relative" style={{ marginBottom: isRegister && password ? 10 : 20 }}>
               <input
                 type={showPw ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                style={{ ...inputStyle, paddingRight: 40 }}
-                onFocus={(e) => (e.target.style.borderColor = 'var(--accent)')}
-                onBlur={(e) => (e.target.style.borderColor = 'var(--border)')}
+                className="pm-input pr-10"
                 autoComplete={isRegister ? 'new-password' : 'current-password'}
                 required
               />
-              <button type="button" onClick={() => setShowPw(!showPw)}
-                className="absolute right-3 top-1/2 -translate-y-1/2"
-                style={{ color: 'var(--text-3)' }}>
+              <button
+                type="button"
+                onClick={() => setShowPw(!showPw)}
+                aria-label={showPw ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5"
+                style={{ color: 'var(--text-3)', background: 'none', border: 'none', cursor: 'pointer' }}
+              >
                 {showPw ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
 
-            {/* Şifre güç göstergesi */}
             {isRegister && password.length > 0 && (
               <div className="mb-4">
                 <div className="flex gap-1">
                   {[0, 1, 2, 3].map((i) => (
-                    <div key={i} className="flex-1 h-1 rounded-full transition-colors"
-                         style={{ background: i < score ? strengthColors[score - 1] : 'var(--border)' }} />
+                    <div
+                      key={i}
+                      className="flex-1 h-1 rounded-full transition-colors"
+                      style={{ background: i < score ? strengthColors[score - 1] : 'var(--border)' }}
+                    />
                   ))}
                 </div>
                 <p className="text-xs mt-1" style={{ color: strengthColors[score - 1] || 'var(--text-3)' }}>
@@ -157,35 +158,50 @@ export default function LoginPage() {
               </div>
             )}
 
-            {/* Hata */}
             <AnimatePresence>
               {error && (
                 <motion.p
-                  initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
                   exit={{ opacity: 0, height: 0 }}
                   className="text-sm px-3 py-2 rounded-lg mb-3"
-                  style={{ background: 'color-mix(in srgb, var(--error) 12%, transparent)',
-                           color: 'var(--error)' }}>
+                  style={{
+                    background: 'color-mix(in srgb, var(--error) 12%, transparent)',
+                    border: '1px solid color-mix(in srgb, var(--error) 35%, transparent)',
+                    color: 'var(--error)',
+                  }}
+                >
                   {error}
                 </motion.p>
               )}
             </AnimatePresence>
 
-            {/* Submit */}
-            <button type="submit" disabled={loading}
-              className="w-full font-semibold text-[15px] transition-all hover:brightness-110 disabled:opacity-60"
-              style={{ padding: 13, border: 'none', background: 'var(--grad)', color: '#fff',
-                       borderRadius: 12, cursor: 'pointer', boxShadow: '0 10px 28px -10px var(--glow)' }}>
-              {loading ? (isRegister ? t('auth.registering') : t('auth.loggingIn'))
-                       : (isRegister ? t('auth.register') : t('auth.login'))}
+            <button
+              type="submit"
+              disabled={loading}
+              className="pm-btn-primary w-full py-3 text-[15px]"
+            >
+              {loading
+                ? isRegister
+                  ? t('auth.registering')
+                  : t('auth.loggingIn')
+                : isRegister
+                  ? t('auth.register')
+                  : t('auth.login')}
             </button>
           </form>
         </div>
 
-        {/* Geçiş linki */}
         <p className="text-center text-[12.5px] mt-5" style={{ color: 'var(--text-3)' }}>
-          <button onClick={() => { setIsRegister(!isRegister); setError('') }}
-            className="hover:underline" style={{ color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer' }}>
+          <button
+            type="button"
+            onClick={() => {
+              setIsRegister(!isRegister)
+              setError('')
+            }}
+            className="hover:underline"
+            style={{ color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer' }}
+          >
             {isRegister ? t('auth.switchToLogin') : t('auth.switchToRegister')}
           </button>
         </p>

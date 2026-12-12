@@ -19,12 +19,13 @@ Kullanim:
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,15 +49,38 @@ def _mask_key(key: str) -> str:
     return key[:6] + "..." + key[-4:]
 
 
+_SCOPE_RE = re.compile(r"^[a-z0-9:_-]+$")
+
+
+def _validate_scopes_str(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    tokens = [s.strip().lower() for s in v.split(",") if s.strip()]
+    for tok in tokens:
+        if not _SCOPE_RE.match(tok):
+            raise ValueError(f"Geçersiz kapsam (scope): {tok}")
+    return ",".join(tokens)
+
+
 class KeyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     scopes: Optional[str] = Field(default="", max_length=256)
+
+    @field_validator("scopes")
+    @classmethod
+    def _check_scopes(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_scopes_str(v) or ""
 
 
 class KeyUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=80)
     scopes: Optional[str] = Field(default=None, max_length=256)
     revoked: Optional[bool] = None
+
+    @field_validator("scopes")
+    @classmethod
+    def _check_scopes(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_scopes_str(v)
 
 
 class KeyOut(BaseModel):
@@ -189,8 +213,13 @@ async def current_user_by_api_key(
     user = user_result.scalar_one_or_none()
     if not user:
         return None
-    key.last_used_at = datetime.now(timezone.utc)
-    await db.commit()
+    now = datetime.now(timezone.utc)
+    key_lu = key.last_used_at
+    if key_lu is not None and key_lu.tzinfo is None:
+        key_lu = key_lu.replace(tzinfo=timezone.utc)
+    if key_lu is None or (now - key_lu).total_seconds() >= 60:
+        key.last_used_at = now
+        await db.commit()
     return user, key
 
 

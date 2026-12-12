@@ -1,0 +1,16 @@
+{
+  "files": [
+    {"presets": ["zimage"], "repo": "Comfy-Org/z_image_turbo", "file": "split_files/vae/ae.safetensors", "dest": "vae/flux_ae.safetensors"},
+    {"presets": ["zimage"], "repo": "Comfy-Org/z_image_turbo", "file": "split_files/diffusion_models/z_image_turbo_bf16.safetensors", "dest": "diffusion_models/z_image_turbo_bf16.safetensors"},
+    {"presets": ["zimage"], "repo": "Comfy-Org/z_image_turbo", "file": "split_files/text_encoders/qwen_3_4b.safetensors", "dest": "text_encoders/qwen_3_4b.safetensors"},
+    {"presets": ["qwen"], "repo": "unsloth/Qwen-Image-2512-GGUF", "file": "qwen-image-2512-Q8_0.gguf", "dest": "diffusion_models/qwen_image_2512_Q8_0.gguf"},
+    {"presets": ["qwen"], "repo": "Comfy-Org/Qwen-Image_ComfyUI", "file": "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors", "dest": "text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"},
+    {"presets": ["qwen"], "repo": "Comfy-Org/Qwen-Image_ComfyUI", "file": "split_files/vae/qwen_image_vae.safetensors", "dest": "vae/qwen_image_vae.safetensors"},
+    {"presets": ["qwen"], "repo": "lightx2v/Qwen-Image-2512-Lightning", "file": "Qwen-Image-2512-Lightning-8steps-V1.0-bf16.safetensors", "dest": "loras/qwen_image_lightning_8step.safetensors"},
+    {"presets": ["qwen21"], "repo": "Comfy-Org/Qwen-Image-2.1", "file": "diffusion_models/qwen_image_2.1_bf16.safetensors", "dest": "diffusion_models/qwen_image_2.1_bf16.safetensors"},
+    {"presets": ["qwen21"], "repo": "Comfy-Org/Qwen-Image-2.1", "file": "vae/qwen_image_2.1_vae_bf16.safetensors", "dest": "vae/qwen_image_2.1_vae_bf16.safetensors"},
+    {"presets": ["qwen21"], "repo": "Comfy-Org/Qwen-Image-2.1", "file": "text_encoders/qwen3vl_8b_int8_convrot.safetensors", "dest": "text_encoders/qwen3vl_8b_int8_convrot.safetensors"},
+    {"presets": ["common"], "repo": "lokCX/4x-Ultrasharp", "file": "4x-UltraSharp.pth", "dest": "upscale_models/4x-UltraSharp.pth"},
+    {"presets": ["common"], "repo": "Bingsu/adetailer", "file": "face_yolov8m.pt", "dest": "ultralytics/bbox/face_yolov8m.pt"}
+  ]
+}

@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Save } from 'lucide-react'
+import { Save, RotateCcw } from 'lucide-react'
 import { api } from '../../api/client'
+import { toast } from '../../components/ui/Feedback'
 
-// Her ayar için insan dili etiket + açıklama + grup.
-// Bilinmeyen anahtarlar "Gelişmiş" grubunda ham adıyla görünür.
 const META: Record<string, { label: string; desc: string; group: string }> = {
   ALLOW_REGISTRATION: {
     label: 'Yeni kayıt',
@@ -41,19 +40,9 @@ const META: Record<string, { label: string; desc: string; group: string }> = {
     desc: 'AÇIK: model nihai cevaptan önce uzun bir <think> bloğu üretir — token/sn aynı kalsa da toplam yanıt süresi belirgin uzar. KAPALI: model doğrudan nihai cevaba geçer, çok daha hızlı yanıt verir. Zor/çok adımlı sorular için açmayı deneyin.',
     group: 'Sohbet ve Bağlam',
   },
-  IMAGE_TO_TEXT: {
-    label: 'Görsel → metin hattı (önerilen)',
-    desc: 'Yüklenen görseller küçük bir VL modeliyle metne dökülür; ana modele yalnızca metin gider. 16GB VRAM için güvenli yöntem.',
-    group: 'Dosya ve Görsel',
-  },
-  CAPTION_MODEL: {
-    label: 'Görsel açıklama modeli',
-    desc: 'Görselleri metne çeviren küçük model (örn. qwen3-vl:8b). Önce "ollama pull" ile indirilmiş olmalı.',
-    group: 'Dosya ve Görsel',
-  },
   ENABLE_IMAGE_ANALYSIS: {
-    label: 'Doğrudan görsel analizi (riskli)',
-    desc: 'Görseller ana modele görüntü olarak gider. Yalnızca "Görsel → metin" KAPALIYKEN devreye girer; 16GB VRAM\'de çökme riski vardır.',
+    label: 'Görsel analizi',
+    desc: 'Seçili model görsel destekliyorsa ekli görseller ona doğrudan gider. Desteklemiyorsa görseller yok sayılır ve kullanıcıya "görsel desteği yok" denir (başka modelle betimleme yapılmaz). Kapatılırsa görseller hiç gönderilmez.',
     group: 'Dosya ve Görsel',
   },
   MAX_IMAGES_PER_FILE: {
@@ -78,23 +67,48 @@ const META: Record<string, { label: string; desc: string; group: string }> = {
   },
   NUM_GPU: {
     label: 'GPU katman sayısı (0 = otomatik)',
-    desc: 'Modelin GPU\'ya yüklenecek katman sayısı. Düşürmek RAM\'e taşırır: yavaş ama VRAM\'de yer açar.',
+    desc: "Modelin GPU'ya yüklenecek katman sayısı. Düşürmek RAM'e taşırır: yavaş ama VRAM'de yer açar.",
     group: 'Gelişmiş',
   },
   NUM_GPU_MULTIMODAL: {
     label: 'Görselli tur GPU katmanı (0 = aynı)',
-    desc: 'Görselli isteklerde ayrı (daha düşük) GPU katman değeri. NUM_GPU\'dan farklıysa model her geçişte yeniden yüklenir (yavaş).',
+    desc: "Görselli isteklerde ayrı (daha düşük) GPU katman değeri. NUM_GPU'dan farklıysa model her geçişte yeniden yüklenir (yavaş).",
     group: 'Gelişmiş',
+  },
+  PROMPT_SUMMARY: {
+    label: 'Özetleme promptu',
+    desc: 'Pencereye sığmayan eski mesajlar özetlenirken modele verilen sistem talimatı (Otomatik özetleme açıkken).',
+    group: 'Sistem Promptları',
+  },
+  PROMPT_SUMMARY_PREFIX: {
+    label: 'Özet başlığı',
+    desc: 'Sürekli özet sohbete eklenirken başına konan satır.',
+    group: 'Sistem Promptları',
+  },
+  PROMPT_RAG: {
+    label: 'Proje belgesi (RAG) talimatı',
+    desc: 'Sohbet bir projeye bağlıysa, bulunan belge kesitlerinin başına eklenen talimat. Kesitler son kullanıcı mesajına eklenir.',
+    group: 'Sistem Promptları',
+  },
+  PROMPT_WEB_SEARCH: {
+    label: 'Web araması talimatı',
+    desc: 'Web arama sonuçlarının başına eklenen talimat. {query} arama sorgusuyla değiştirilir.',
+    group: 'Sistem Promptları',
+  },
+  PROMPT_IMAGE_CAPTION: {
+    label: 'Belge görseli betimleme promptu',
+    desc: 'Proje belgesi yüklenirken, aktif model görsel destekliyorsa belgedeki her görsel bu istemle metne dökülür.',
+    group: 'Sistem Promptları',
   },
 }
 
-const GROUP_ORDER = ['Genel', 'Sohbet ve Bağlam', 'Dosya ve Görsel', 'Gelişmiş']
+const GROUP_ORDER = ['Genel', 'Sohbet ve Bağlam', 'Dosya ve Görsel', 'Sistem Promptları', 'Gelişmiş']
 
 export default function SettingsTab() {
   const queryClient = useQueryClient()
   const { data, isLoading } = useQuery({
     queryKey: ['admin', 'settings'],
-    queryFn: () => api.get('/api/v2/admin/settings').then(r => r.data),
+    queryFn: () => api.get('/api/v2/admin/settings').then((r) => r.data),
   })
 
   const [changes, setChanges] = useState<Record<string, any>>({})
@@ -104,24 +118,28 @@ export default function SettingsTab() {
   const updateSettings = useMutation({
     mutationFn: () => api.put('/api/v2/admin/settings', { changes }),
     onSuccess: (res) => {
-      // Sunucudan donen guncel degerleri cache'e hemen yaz — refresh beklemeden yansisin.
       queryClient.setQueryData(['admin', 'settings'], (old: any) => ({
         ...old,
         settings: res.data.settings,
       }))
       queryClient.invalidateQueries({ queryKey: ['admin', 'models'] })
       queryClient.invalidateQueries({ queryKey: ['models'] })
-      setSaved(true); setErrorMsg(null); setChanges({})
+      setSaved(true)
+      setErrorMsg(null)
+      setChanges({})
+      toast('Sistem ayarları kaydedildi', 'success')
       setTimeout(() => setSaved(false), 2000)
     },
     onError: (err: any) => {
       const detail = err?.response?.data?.detail
       const status = err?.response?.status
-      setErrorMsg(
-        detail ? `Hata (${status}): ${detail}` :
-        status ? `Hata: sunucu ${status} döndü.` :
-        `Hata: istek sunucuya ulaşamadı (ağ/CORS?).`
-      )
+      const msg = detail
+        ? `Hata (${status}): ${detail}`
+        : status
+          ? `Hata: sunucu ${status} döndü.`
+          : 'Hata: istek sunucuya ulaşamadı (ağ/CORS?).'
+      setErrorMsg(msg)
+      toast(msg, 'error')
     },
   })
 
@@ -130,11 +148,11 @@ export default function SettingsTab() {
   const current: Record<string, any> = data?.settings ?? {}
   const types: Record<string, string> = data?.types ?? {}
   const restartOnly: string[] = data?.restart_only ?? []
+  const defaults: Record<string, any> = data?.defaults ?? {}
 
   const val = (k: string) => (k in changes ? changes[k] : current[k])
-  const set = (k: string, v: any) => setChanges(s => ({ ...s, [k]: v }))
+  const set = (k: string, v: any) => setChanges((s) => ({ ...s, [k]: v }))
 
-  // Ayarları gruplara dağıt
   const grouped: Record<string, string[]> = {}
   for (const k of Object.keys(current)) {
     const g = META[k]?.group ?? 'Gelişmiş'
@@ -142,13 +160,33 @@ export default function SettingsTab() {
   }
 
   const renderInput = (k: string) => {
+    if (k.startsWith('PROMPT_')) {
+      const isDefault = val(k) === defaults[k]
+      return (
+        <div className="flex flex-col gap-1.5">
+          <textarea
+            value={val(k) ?? ''}
+            onChange={(e) => set(k, e.target.value)}
+            rows={k === 'PROMPT_SUMMARY_PREFIX' ? 1 : 4}
+            className="pm-input text-sm resize-y leading-relaxed"
+          />
+          {!isDefault && k in defaults && (
+            <button
+              type="button"
+              onClick={() => set(k, defaults[k])}
+              className="self-start pm-btn-ghost text-xs px-2 py-0.5"
+            >
+              <RotateCcw size={11} /> Varsayılana dön
+            </button>
+          )}
+        </div>
+      )
+    }
     if (types[k] === 'bool') {
       return (
         <label className="flex items-center gap-2 cursor-pointer select-none">
-          <input type="checkbox" checked={!!val(k)} onChange={e => set(k, e.target.checked)}
-                 className="w-4 h-4 accent-[var(--accent)]" />
-          <span className="text-sm font-medium"
-                style={{ color: val(k) ? 'var(--success)' : 'var(--text-3)' }}>
+          <input type="checkbox" checked={!!val(k)} onChange={(e) => set(k, e.target.checked)} className="w-4 h-4" />
+          <span className="text-sm font-medium" style={{ color: val(k) ? 'var(--success)' : 'var(--text-3)' }}>
             {val(k) ? 'Açık' : 'Kapalı'}
           </span>
         </label>
@@ -156,27 +194,40 @@ export default function SettingsTab() {
     }
     if (types[k] === 'int') {
       return (
-        <input type="number" value={val(k) ?? 0} onChange={e => set(k, parseInt(e.target.value))}
-          className="px-3 py-1.5 rounded-xl text-sm outline-none w-40"
-          style={{ background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)' }} />
+        <input
+          type="number"
+          value={val(k) ?? 0}
+          onChange={(e) => set(k, parseInt(e.target.value))}
+          className="pm-input py-1.5 text-sm w-40 tabular-nums"
+          style={{ fontFamily: 'var(--font-mono)' }}
+        />
       )
     }
     return (
-      <input type={k.toLowerCase().includes('secret') || k.toLowerCase().includes('pass') ? 'password' : 'text'}
-        value={val(k) ?? ''} onChange={e => set(k, e.target.value)}
-        className="px-3 py-1.5 rounded-xl text-sm outline-none w-full max-w-sm"
-        style={{ background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)' }} />
+      <input
+        type={k.toLowerCase().includes('secret') || k.toLowerCase().includes('pass') ? 'password' : 'text'}
+        value={val(k) ?? ''}
+        onChange={(e) => set(k, e.target.value)}
+        className="pm-input py-1.5 text-sm w-full max-w-sm"
+      />
     )
   }
 
   return (
-    <div>
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
-        <h1 className="text-xl font-bold" style={{ color: 'var(--text)' }}>Sistem Ayarları</h1>
-        <button onClick={() => updateSettings.mutate()}
+    <div className="anim-fade-up">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+        <div>
+          <h1 className="text-lg font-semibold m-0" style={{ color: 'var(--text)' }}>
+            Sistem Ayarları
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => updateSettings.mutate()}
           disabled={Object.keys(changes).length === 0}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-opacity disabled:opacity-40 hover:opacity-90"
-          style={{ background: saved ? 'var(--success)' : 'var(--accent)', color: 'var(--accent-fg)' }}>
+          className="pm-btn-primary px-4 py-2 text-sm"
+          style={saved ? { background: 'var(--success)', color: 'var(--accent-fg)' } : undefined}
+        >
           <Save size={16} />
           {saved ? 'Kaydedildi' : 'Kaydet'}
         </button>
@@ -187,33 +238,44 @@ export default function SettingsTab() {
       </p>
 
       {errorMsg && (
-        <div className="mb-6 px-4 py-3 rounded-xl text-sm"
-             style={{ background: 'rgba(239,68,68,.1)', border: '1px solid var(--error)', color: 'var(--error)' }}>
+        <div
+          className="mb-6 px-4 py-3 rounded-xl text-sm"
+          style={{
+            background: 'color-mix(in srgb, var(--error) 12%, transparent)',
+            border: '1px solid var(--error)',
+            color: 'var(--error)',
+          }}
+        >
           {errorMsg}
         </div>
       )}
 
-      {GROUP_ORDER.filter(g => grouped[g]?.length).map(g => (
+      {GROUP_ORDER.filter((g) => grouped[g]?.length).map((g) => (
         <div key={g} className="mb-8">
-          <h2 className="text-sm font-semibold uppercase tracking-wider mb-3"
-              style={{ color: 'var(--text-3)' }}>{g}</h2>
+          <h2 className="pm-kicker mb-3">{g}</h2>
           <div className="flex flex-col gap-3">
-            {grouped[g].map(k => (
-              <div key={k} className="flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-4 px-4 py-3 rounded-2xl"
-                style={{ border: '1px solid var(--border)', background: 'var(--surface)' }}>
+            {grouped[g].map((k) => (
+              <div
+                key={k}
+                className="pm-card flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-4 px-4 py-3"
+              >
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium" style={{ color: 'var(--text)' }}>
+                  <p className="text-sm font-medium m-0" style={{ color: 'var(--text)' }}>
                     {META[k]?.label ?? k}
                   </p>
-                  <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-3)' }}>
+                  <p className="text-xs mt-1 mb-0 leading-relaxed" style={{ color: 'var(--text-3)' }}>
                     {META[k]?.desc ?? ''}
                   </p>
-                  <p className="text-[10px] mt-1 font-mono" style={{ color: 'var(--text-3)', opacity: 0.6 }}>{k}</p>
+                  <p className="text-[10px] mt-1 mb-0 font-mono" style={{ color: 'var(--text-3)', opacity: 0.7 }}>
+                    {k}
+                  </p>
                   {restartOnly.includes(k) && (
-                    <p className="text-xs mt-0.5" style={{ color: 'var(--warning)' }}>Yeniden başlatma gerektirir</p>
+                    <p className="text-xs mt-0.5 mb-0" style={{ color: 'var(--warning)' }}>
+                      Yeniden başlatma gerektirir
+                    </p>
                   )}
                 </div>
-                <div className="sm:shrink-0 sm:pt-1">
+                <div className={k.startsWith('PROMPT_') ? 'w-full sm:w-3/5 sm:pt-1' : 'sm:shrink-0 sm:pt-1'}>
                   {renderInput(k)}
                 </div>
               </div>
@@ -226,5 +288,9 @@ export default function SettingsTab() {
 }
 
 function Spinner() {
-  return <div className="flex items-center justify-center h-32" style={{ color: 'var(--text-3)' }}>Yükleniyor…</div>
+  return (
+    <div className="flex items-center justify-center h-32" style={{ color: 'var(--text-3)' }}>
+      Yükleniyor…
+    </div>
+  )
 }

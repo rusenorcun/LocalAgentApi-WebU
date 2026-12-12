@@ -12,8 +12,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from sqlalchemy import text
 
-from . import config, files, settings
+from . import config, database, files, settings
 from .database import init_db
 from .queue_manager import queue
 from .routers import admin as admin_router
@@ -28,7 +30,11 @@ from .routers import ollama_openai as ollama_openai_router
 from .routers import ollama_proxy as ollama_proxy_router
 from .routers import summaries as summaries_router
 from .routers import projects as projects_router
+from .routers import prompts as prompts_router
 from .routers import system as system_router
+from .routers import images as images_router
+from .routers import images_api as images_api_router
+from .routers import translate as translate_router
 from .security import SecurityHeadersMiddleware, limiter
 from .services import model_gate
 
@@ -37,7 +43,15 @@ from .services import model_gate
 async def lifespan(app):
     settings.init()
     await init_db()
-    yield
+    from .services import image_jobs
+    await image_jobs.start()
+    # Uygulama yeniden basladiginda Strata acik kaldiysa bosta-durdurma sayaci da calissin.
+    from .services import strata
+    strata.start_idle_watch()
+    try:
+        yield
+    finally:
+        await image_jobs.stop()
 
 
 app = FastAPI(
@@ -48,6 +62,7 @@ app = FastAPI(
 )
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(auth_router.router)
@@ -58,7 +73,11 @@ app.include_router(admin_router.router)
 app.include_router(rag_router.router)
 app.include_router(summaries_router.router, prefix="/api/v2/summaries", tags=["summaries"])
 app.include_router(projects_router.router)
+app.include_router(prompts_router.router)
 app.include_router(system_router.router)
+app.include_router(images_router.router)
+app.include_router(images_api_router.router)
+app.include_router(translate_router.router)
 app.include_router(ollama_router.router)
 app.include_router(ollama_proxy_router.router)
 app.include_router(mcp_router.router)
@@ -67,8 +86,19 @@ app.include_router(ollama_openai_router.router, prefix="")
 
 @app.get("/api/v2/health")
 async def health_v2():
-    return {"status": "ok", "model": config.MODEL_NAME, "queue": queue.stats,
-            "model_gate": model_gate.stats()}
+    db_ok = True
+    try:
+        async with database.async_session_maker() as s:
+            await s.execute(text("SELECT 1"))
+    except Exception:
+        db_ok = False
+    return {
+        "status": "ok" if db_ok else "degraded",
+        "db": db_ok,
+        "model": config.MODEL_NAME,
+        "queue": queue.stats,
+        "model_gate": model_gate.stats(),
+    }
 
 
 @app.get("/api/health")
@@ -90,7 +120,7 @@ if (config.WEB_DIST / "assets").is_dir():
 @app.get("/{full_path:path}")
 async def spa(full_path: str):
     """SPA fallback: /login, /chat/:id, /admin gibi istemci rotaları index.html'e düşer."""
-    if full_path.startswith("api/"):
+    if full_path.startswith(("api/", "v1/", "ollama/")):
         raise HTTPException(status_code=404, detail="Bulunamadı")
     # dist içindeki gerçek dosyalar (favicon, manifest...) doğrudan verilir
     if full_path:

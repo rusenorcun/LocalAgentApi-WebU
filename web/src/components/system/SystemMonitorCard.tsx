@@ -1,10 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Activity } from 'lucide-react'
-import { fetchSystemStats } from '../../api/system'
+import { Activity, Server } from 'lucide-react'
+import { fetchSystemStats, fmtStat, fmtUptime, isDiskActive } from '../../api/system'
 
-// Sistem izleci kartı: canlı kaynak kullanımı + performans.
-// SystemTab'in en üstünde, /api/v2/system/stats ucundan 3 sn'de bir yenilenir.
 export default function SystemMonitorCard() {
   const { t } = useTranslation()
 
@@ -16,124 +14,139 @@ export default function SystemMonitorCard() {
 
   const s = q.data
   const cpu = s?.cpu_usage
-  const mem = s?.memory_usage
-  const disk = s?.disk_usage
+  const memPct = s?.memory_usage
+  const vramPct = s?.vram_usage
+  const isDiskLoading = isDiskActive(s)
 
   const gaugeColor = (v?: number | null) => {
     const u = v ?? 0
-    if (u > 80) return 'var(--error)'
-    if (u > 60) return 'var(--warning)'
+    if (u > 85) return 'var(--error)'
+    if (u > 65) return 'var(--warning)'
     return 'var(--success)'
   }
 
-  const health = (() => {
-    const peak = Math.max(cpu ?? 0, mem ?? 0, disk ?? 0)
-    if (peak > 80) return { key: 'critical', color: 'var(--error)' }
-    if (peak > 60) return { key: 'elevated', color: 'var(--warning)' }
-    return { key: 'good', color: 'var(--success)' }
-  })()
-
-  const fmtUptime = (sec?: number | null) => {
-    if (sec == null || sec < 0) return '—'
-    const d = Math.floor(sec / 86400)
-    const h = Math.floor((sec % 86400) / 3600)
-    const m = Math.floor((sec % 3600) / 60)
-    const sn = Math.floor(sec % 60)
-    const u = (k: string) => t(`settings.monitor.up.${k}`)
-    if (d > 0) return `${d}${u('day')} ${h}${u('hour')}`
-    if (h > 0) return `${h}${u('hour')} ${m}${u('minute')}`
-    if (m > 0) return `${m}${u('minute')}`
-    return `${sn}${u('second')}`
-  }
-
-  const fmtGb = (used?: number | null, total?: number | null) =>
-    used != null && total != null ? `${used.toFixed(1)} / ${total.toFixed(0)} GB` : '—'
+  const onlineTone = s?.ollama_online ? 'var(--success)' : 'var(--error)'
 
   return (
-    <div
-      className="rounded-[14px] p-4 mb-6"
-      style={{ border: '1px solid var(--border)', background: 'var(--surface)' }}
-    >
+    <div className="pm-card p-4 mb-6">
       {/* Başlık + durum */}
       <div className="flex items-center justify-between gap-2 mb-4">
         <div className="flex items-center gap-2.5 min-w-0">
-          <Activity size={16} className="flex-none text-[var(--accent)]" />
+          <Activity size={16} className="flex-none" style={{ color: 'var(--accent)' }} />
           <div className="min-w-0">
             <div className="text-[14px] font-semibold leading-tight" style={{ color: 'var(--text)' }}>
-              {t('settings.monitor.title')}
+              Ollama Kaynak İzleyici
             </div>
-            <div className="text-[10px] truncate" style={{ color: 'var(--text-3)' }}>
-              {t('settings.monitor.subtitle')}
+            <div className="text-[10.5px] truncate" style={{ color: 'var(--text-3)' }}>
+              Bilgisayarınızdaki Ollama süreçlerinin anlık CPU, RAM, VRAM ve Disk kullanımı
             </div>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-none">
           <span
             className="px-2 py-0.5 rounded text-[10px] font-medium whitespace-nowrap"
-            style={{ background: 'var(--surface-2)', color: health.color }}
+            style={{
+              background: `color-mix(in srgb, ${onlineTone} 14%, transparent)`,
+              color: onlineTone,
+              fontFamily: 'var(--font-mono)',
+            }}
           >
-            {t(`settings.monitor.status.${health.key}`)}
+            {s?.ollama_online ? 'Ollama Aktif' : 'Ollama Kapalı'}
           </span>
-          <span className="flex items-center gap-1 text-[10px] whitespace-nowrap" style={{ color: 'var(--text-3)' }}>
+          <span
+            className="flex items-center gap-1 text-[10px] whitespace-nowrap"
+            style={{ color: 'var(--text-3)', fontFamily: 'var(--font-mono)' }}
+          >
             <span
               className={`inline-block size-1.5 rounded-full ${q.isError ? '' : 'animate-pulse'}`}
               style={{ background: q.isError ? 'var(--error)' : 'var(--success)' }}
             />
-            {t('settings.monitor.live')}
+            {t('settings.monitor.live', 'Canlı')}
           </span>
         </div>
       </div>
 
-      {/* Kaynak göstergeleri */}
-      <div className="grid grid-cols-3 gap-3">
+      {/* Kaynak göstergeleri (4'lü grid) */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Gauge
-          label={t('settings.monitor.cpu')}
-          value={cpu}
+          label="Ollama CPU"
+          valueDisplay={cpu != null ? `%${cpu}` : '—'}
+          barPercent={cpu ?? 0}
           color={gaugeColor(cpu)}
-          detail={s?.cpu_count ? t('settings.monitor.cores', { n: s.cpu_count }) : undefined}
+          detail={s?.cpu_count ? `${s.cpu_count} Çekirdek · Sistem ${fmtStat(s.system_cpu_usage, '', '%')}` : undefined}
         />
         <Gauge
-          label={t('settings.monitor.memory')}
-          value={mem}
-          color={gaugeColor(mem)}
-          detail={fmtGb(s?.memory_used_gb, s?.memory_total_gb)}
+          label="Ollama RAM"
+          valueDisplay={fmtStat(s?.memory_used_gb, ' GB')}
+          barPercent={memPct ?? 0}
+          color={gaugeColor(memPct)}
+          detail={s?.memory_total_gb != null ? `${fmtStat(memPct, '', '%')} (${s.memory_total_gb} GB)` : undefined}
         />
         <Gauge
-          label={t('settings.monitor.disk')}
-          value={disk}
-          color={gaugeColor(disk)}
-          detail={fmtGb(s?.disk_used_gb, s?.disk_total_gb)}
+          label="Ollama VRAM"
+          valueDisplay={fmtStat(s?.vram_used_gb, ' GB')}
+          barPercent={vramPct ?? 0}
+          color={gaugeColor(vramPct)}
+          detail={s?.vram_total_gb != null ? `${fmtStat(vramPct, '', '%')} (${s.vram_total_gb} GB)` : undefined}
+        />
+        <Gauge
+          label="Ollama Disk"
+          valueDisplay={isDiskLoading ? fmtStat(s?.disk_read_mbs, ' MB/s') : fmtStat(s?.disk_used_gb, ' GB')}
+          barPercent={isDiskLoading ? 100 : (s?.disk_usage ?? 0)}
+          color={isDiskLoading ? 'var(--warning)' : gaugeColor(s?.disk_usage)}
+          detail={
+            isDiskLoading
+              ? `Okuma hızı · Yazma ${fmtStat(s?.disk_write_mbs, ' MB/s')}`
+              : `Modeller: ${fmtStat(s?.disk_usage, '', '%')}`
+          }
         />
       </div>
+
+      {/* LLM Kaynak Kullanımı / Çalışan Model */}
+      {s?.running_model && (
+        <div className="mt-4 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+          <div className="flex items-center gap-2 mb-2">
+            <Server size={15} style={{ color: 'var(--accent)' }} />
+            <div className="text-[13px] font-semibold" style={{ color: 'var(--text)' }}>
+              Bellekteki Model:{' '}
+              <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
+                {s.running_model}
+              </span>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <MiniStat label="VRAM" value={fmtStat(s.vram_used_gb, ' GB')} mono />
+            <MiniStat label="Ollama RAM" value={fmtStat(s.memory_used_gb, ' GB')} mono />
+            <MiniStat label="Ollama GPU Yükü" value={fmtStat(s.ollama_gpu_usage ?? s.gpu_usage, '', '%')} mono />
+            <MiniStat label="Disk Okuma" value={fmtStat(s.disk_read_mbs, ' MB/s')} mono />
+          </div>
+        </div>
+      )}
 
       {/* Performans istatistikleri */}
-      <div className="grid grid-cols-4 gap-2 mt-4 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
-        <MiniStat label={t('settings.monitor.uptime')} value={fmtUptime(s?.uptime_seconds)} />
+      <div className="grid grid-cols-3 gap-2 mt-4 pt-3" style={{ borderTop: '1px solid var(--border)' }}>
+        <MiniStat label="Ollama Çalışma Süresi" value={fmtUptime(s?.uptime_seconds)} />
         <MiniStat
-          label={t('settings.monitor.processes')}
-          value={s?.active_processes != null ? String(s.active_processes) : '—'}
+          label="Ollama Süreçleri"
+          value={s?.active_processes != null ? `${s.active_processes} Süreç` : '—'}
         />
-        <MiniStat label={t('settings.monitor.load')} value={s?.load_avg ? s.load_avg[0].toFixed(2) : '—'} />
-        <MiniStat
-          label={t('settings.monitor.model')}
-          value={s?.running_model || t('settings.monitor.none')}
-          mono
-        />
+        <MiniStat label="GPU Kullanımı" value={fmtStat(s?.gpu_usage, '', '%')} mono />
       </div>
 
-      {/* Hata durumu (son veri gösterilmeye devam eder) */}
+      {/* Hata durumu */}
       {q.isError && (
         <div
           className="flex items-center justify-between mt-3 pt-2 text-[11px]"
           style={{ borderTop: '1px solid var(--border)', color: 'var(--error)' }}
         >
-          <span>{t('settings.monitor.error')}</span>
+          <span>Metrikler alınamadı</span>
           <button
+            type="button"
             onClick={() => q.refetch()}
             className="text-[11px] font-medium hover:underline"
             style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--error)', padding: 0 }}
           >
-            {t('settings.monitor.retry')}
+            Tekrar dene
           </button>
         </div>
       )}
@@ -141,24 +154,32 @@ export default function SystemMonitorCard() {
   )
 }
 
-function Gauge({ label, value, color, detail }: {
+function Gauge({
+  label,
+  valueDisplay,
+  barPercent,
+  color,
+  detail,
+}: {
   label: string
-  value?: number | null
+  valueDisplay: string
+  barPercent: number
   color: string
   detail?: string
 }) {
   return (
     <div className="min-w-0">
-      <div className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-3)' }}>
-        {label}
-      </div>
-      <div className="text-lg font-bold mt-1" style={{ color: 'var(--text)' }}>
-        {value != null ? `${value}%` : '—'}
+      <div className="pm-kicker">{label}</div>
+      <div
+        className="text-lg font-bold mt-1 tabular-nums"
+        style={{ color: 'var(--text)', fontFamily: 'var(--font-mono)' }}
+      >
+        {valueDisplay}
       </div>
       <div className="w-full h-1.5 rounded-full mt-1.5 overflow-hidden" style={{ background: 'var(--surface-2)' }}>
         <div
           className="h-full rounded-full transition-all duration-500"
-          style={{ width: `${Math.min(value ?? 0, 100)}%`, background: color }}
+          style={{ width: `${Math.min(Math.max(barPercent, 0), 100)}%`, background: color }}
         />
       </div>
       {detail && (
@@ -177,7 +198,7 @@ function MiniStat({ label, value, mono }: { label: string; value: string; mono?:
         {label}
       </div>
       <div
-        className="text-[12px] font-medium mt-0.5 truncate"
+        className="text-[12px] font-medium mt-0.5 truncate tabular-nums"
         title={value}
         style={{ color: 'var(--text)', fontFamily: mono ? 'var(--font-mono)' : undefined }}
       >

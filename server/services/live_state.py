@@ -18,7 +18,7 @@ from typing import Any, Optional
 _STATES: dict[str, dict[str, Any]] = {}
 
 # Bitmis kaydin okuyucular tarafindan gorulebilmesi icin tutulma suresi (sn)
-_FINISHED_TTL = 300.0
+_FINISHED_TTL = 15.0
 
 
 def begin(chat_id: str) -> None:
@@ -108,6 +108,7 @@ def snapshot(chat_id: str) -> dict:
     return {
         "active": not st["finished"],
         "finished": st["finished"],
+        "finished_at": st["finished_at"],
         "error": st["error"],
         "elapsed": int(now - st["started"]),
         "queued": st["queued"],

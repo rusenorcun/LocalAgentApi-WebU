@@ -12,18 +12,20 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func, or_, update
+from sqlalchemy import delete, select, func, or_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import chat, config, files
+from .. import chat, config, database, files
 from ..services import pending_files
 from ..auth_v2 import current_user
-from ..database import Chat, Message, User, get_session
+from ..database import Chat, Message, Project, ProjectChat, User, get_session
 from ..queue_manager import queue
 from ..security import limiter
 # Router'dan ayiklanan tek-sorumluluklu yardimcilar (okunabilirlik icin):
 from ..services.text_utils import sse as _sse, estimate_tokens as _estimate_tokens
 from ..services.compaction import apply_compaction_db as _apply_compaction_db
+from ..services.compaction import reset_summary as _reset_summary
+from ..services.compaction import valid_cursor as _valid_cursor
 from ..services.rag_context import build_project_rag_context as _build_project_rag_context
 
 router = APIRouter(prefix="/api/v2/chats", tags=["chats"])
@@ -38,6 +40,15 @@ def _now() -> datetime:
 class NewChat(BaseModel):
     title: str = Field(default="Yeni sohbet", max_length=120)
     model: Optional[str] = Field(default=None, max_length=120)
+    project_id: Optional[str] = Field(default=None, max_length=36)
+
+
+class ForkIn(BaseModel):
+    message_id: int
+
+
+class BookmarkIn(BaseModel):
+    bookmarked: Optional[bool] = None
 
 
 class ChatPatch(BaseModel):
@@ -135,6 +146,8 @@ def _msg_to_dict(m: Message) -> dict:
         "attachments": m.attachments(),
         "sources": (json.loads(m.sources_json) if m.sources_json else []),
         "thinking": m.thinking or None,
+        "bookmarked": bool(getattr(m, "bookmarked", False)),
+        "eval_ms": getattr(m, "eval_ms", None),
         "ts": m.created_at.isoformat() if m.created_at else None,
     }
 
@@ -147,16 +160,34 @@ def _msg_to_dict(m: Message) -> dict:
 
 @router.get("")
 async def list_chats(
+    project_id: Optional[str] = None,
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ):
-    result = await db.execute(
-        select(Chat)
-        .where(Chat.user_id == user.id)
-        .order_by(Chat.pinned.desc(), Chat.updated_at.desc())
-    )
+    stmt = select(Chat).where(Chat.user_id == user.id)
+    if project_id:
+        stmt = (
+            stmt.join(ProjectChat, ProjectChat.chat_id == Chat.id)
+            .where(ProjectChat.project_id == project_id)
+        )
+    stmt = stmt.order_by(Chat.pinned.desc(), Chat.updated_at.desc())
+    result = await db.execute(stmt)
     chats = result.scalars().all()
-    return {"chats": [_chat_to_dict(c) for c in chats]}
+    chat_ids = [c.id for c in chats]
+    proj_map: dict[str, list[str]] = {}
+    if chat_ids:
+        pc_rows = (await db.execute(
+            select(ProjectChat.chat_id, ProjectChat.project_id)
+            .where(ProjectChat.chat_id.in_(chat_ids))
+        )).all()
+        for cid, pid in pc_rows:
+            proj_map.setdefault(cid, []).append(pid)
+    out = []
+    for c in chats:
+        d = _chat_to_dict(c)
+        d["project_ids"] = proj_map.get(c.id, [])
+        out.append(d)
+    return {"chats": out}
 
 
 @router.post("")
@@ -171,6 +202,13 @@ async def create_chat(
     if (count_result.scalar() or 0) >= config.MAX_CHATS_PER_USER:
         raise HTTPException(status_code=400, detail="Maksimum sohbet sayısına ulaşıldı")
 
+    if body.project_id:
+        proj_ok = (await db.execute(
+            select(Project.id).where(Project.id == body.project_id, Project.user_id == user.id)
+        )).scalar_one_or_none()
+        if not proj_ok:
+            raise HTTPException(status_code=404, detail="Proje bulunamadı")
+
     c = Chat(
         id=str(uuid.uuid4()),
         user_id=user.id,
@@ -178,9 +216,14 @@ async def create_chat(
         model=body.model or user.default_model or config.MODEL_NAME,
     )
     db.add(c)
+    await db.flush()
+    if body.project_id:
+        db.add(ProjectChat(project_id=body.project_id, chat_id=c.id))
     await db.commit()
     await db.refresh(c)
-    return _chat_to_dict(c)
+    d = _chat_to_dict(c)
+    d["project_ids"] = [body.project_id] if body.project_id else []
+    return d
 
 
 # ÖNEMLİ: /search, /{chat_id}'den ÖNCE tanımlanmalı; yoksa "search"
@@ -208,7 +251,7 @@ async def search_chats(
     try:
         result = await db.execute(
             text("""
-                SELECT m.chat_id, m.content, m.created_at
+                SELECT m.chat_id, m.content, m.created_at, m.id
                 FROM messages_fts fts
                 JOIN messages m ON m.id = fts.rowid
                 JOIN chats c ON c.id = m.chat_id
@@ -226,9 +269,41 @@ async def search_chats(
         # FTS sözdizimi yine de patlarsa 500 yerine boş sonuç
         return {"results": []}
     return {"results": [
-        {"chat_id": r[0], "snippet": r[1][:200], "ts": str(r[2])}
+        {"chat_id": r[0], "snippet": r[1][:200], "ts": str(r[2]), "message_id": r[3]}
         for r in rows
     ]}
+
+
+@router.get("/bookmarks")
+async def list_bookmarks(
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+):
+    rows = (await db.execute(
+        select(Message, Chat.title)
+        .join(Chat, Chat.id == Message.chat_id)
+        .where(
+            Chat.user_id == user.id,
+            Message.bookmarked == True,  # noqa: E712
+            Message.hidden == False,     # noqa: E712
+        )
+        .order_by(Message.created_at.desc())
+        .limit(100)
+    )).all()
+    return {
+        "bookmarks": [
+            {
+                "message_id": m.id,
+                "chat_id": m.chat_id,
+                "chat_title": title,
+                "role": m.role,
+                "content": m.content,
+                "model": m.model,
+                "ts": m.created_at.isoformat() if m.created_at else None,
+            }
+            for m, title in rows
+        ]
+    }
 
 
 @router.get("/{chat_id}/live")
@@ -270,7 +345,23 @@ async def get_chat(
     msgs_result = await db.execute(
         select(Message).where(Message.chat_id == chat_id).order_by(Message.created_at)
     )
-    return _chat_to_dict(c, messages=list(msgs_result.scalars().all()))
+    out = _chat_to_dict(c, messages=list(msgs_result.scalars().all()))
+    proj_rows = (await db.execute(
+        select(Project)
+        .join(ProjectChat, ProjectChat.project_id == Project.id)
+        .where(ProjectChat.chat_id == chat_id, Project.user_id == user.id)
+    )).scalars().all()
+    out["projects"] = [
+        {
+            "id": p.id,
+            "name": p.name,
+            "color": p.color,
+            "system_prompt": p.system_prompt or "",
+        }
+        for p in proj_rows
+    ]
+    out["project_ids"] = [p.id for p in proj_rows]
+    return out
 
 
 @router.patch("/{chat_id}")
@@ -496,8 +587,7 @@ async def send_message(
                         metniyle doğrudan DuckDuckGo araması yapıp bağlama ekler.
                         Ara/küçük model çağrısı YOK (GPU takası yok).
       3) Proje RAG    — sohbet bir projeye bağlıysa ilgili belge kesitlerini bağlama ekle.
-      3b) Delege      — kod isteniyorsa ana modele "[CODE]" talimatı eklenir.
-      4) Üretim       — seçili model yanıtı üretir; yanıtta [CODE] varsa kodu CODER_MODEL yazar.
+      4) Üretim       — seçili model yanıtı üretir.
 
     Yayınlanan SSE olayları: start · status · delta · compacted · done · error.
     Web/RAG bağlamı GEÇİCİDİR (DB'ye yazılmaz); yalnız o turun penceresine eklenir.
@@ -545,12 +635,17 @@ async def send_message(
     except Exception:
         pass
 
+    edit_source_path = None
     if pending:
+        edit_source_path = pending.get("edit_source_path") or None
         attachments = [{
             "name": pending.get("name", "dosya"),
             "text": pending.get("text", ""),
             "num_images": pending.get("num_images", 0),
         }]
+        if edit_source_path:
+            # Yol DB'ye yazilmaz; yalniz modele "duzenlenebilir fotograf" ipucu.
+            attachments[0]["edit_source"] = True
         if config.ENABLE_IMAGE_ANALYSIS:
             # Senkron disk I/O + base64 encode event loop'u bloklamasın
             # (bloklarsa o anda akan TÜM SSE stream'leri donar).
@@ -603,14 +698,20 @@ async def send_message(
         select(Message).where(Message.chat_id == chat_id).order_by(Message.id)
     )
     all_messages = _active_path(list(_rq.scalars().all()))
+    if body.edit_message_id is not None:
+        c.token_count = sum(
+            m.tokens or 0 for m in all_messages if not getattr(m, "hidden", False)
+        )
+        await db.commit()
+    _summary, _sc = _valid_cursor(c, len(all_messages))
     chat_dict = {
         "id": c.id,
         "model": model_to_use,
         "title": c.title,
         "token_count": c.token_count,
         "max_tokens": config.MAX_CHAT_TOKENS,
-        "summary": c.summary or "",
-        "summarized_count": c.summarized_count,
+        "summary": _summary,
+        "summarized_count": _sc,
         "messages": [
             {
                 "role": m.role,
@@ -627,8 +728,8 @@ async def send_message(
     # _apply_compaction_db doğru mesajları siler (eski hata: RAG sistem mesajı +
     # kullanıcı mesajı eklenmiş chat_dict üzerinde özetleme → index kayması).
     compaction_history = {
-        "summary": c.summary or "",
-        "summarized_count": c.summarized_count,
+        "summary": chat_dict["summary"],
+        "summarized_count": _sc,
         "messages": [dict(m) for m in chat_dict["messages"]],
     }
 
@@ -664,6 +765,7 @@ async def send_message(
             use_web=use_web,
             web_query=web_query,
             images=images,
+            edit_source_path=edit_source_path,
             gen_options=gen_options,
             is_first_turn=is_first_turn,
             compaction_history=compaction_history,
@@ -706,13 +808,15 @@ async def manual_compact(
         raise HTTPException(status_code=404, detail="Sohbet bulunamadı")
 
     msgs_result = await db.execute(
-        select(Message).where(Message.chat_id == chat_id).order_by(Message.created_at)
+        select(Message).where(Message.chat_id == chat_id).order_by(Message.id)
     )
-    all_messages = list(msgs_result.scalars().all())
+    # Imleç aktif yol uzerindeki indekstir (mesaj gonderme akisi ile ayni uzay)
+    all_messages = _active_path(list(msgs_result.scalars().all()))
+    _summary, _sc = _valid_cursor(c, len(all_messages))
 
     chat_dict = {
         "id": c.id, "model": c.model or config.MODEL_NAME,
-        "summary": c.summary or "", "summarized_count": c.summarized_count,
+        "summary": _summary, "summarized_count": _sc,
         "messages": [{"role": m.role, "content": m.content, "tokens": m.tokens}
                      for m in all_messages],
     }
@@ -740,25 +844,44 @@ async def truncate_chat(
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ):
-    """Verilen mesaji ve sonrasini siler (mesaj duzenle -> yeniden uret akisi icin).
-    token_count yeniden hesaplanir. Frontend ardindan duzenlenen icerigi yeni
-    mesaj olarak gonderir."""
+    """Verilen mesaji ve sonrasini aktif yol uzerinde siler (mesaj duzenle -> yeniden uret).
+    Alt dallar ve gizli dugumler de temizlenir; token_count kalan aktif yoldan hesaplanir."""
     result = await db.execute(select(Chat).where(Chat.id == chat_id, Chat.user_id == user.id))
     c = result.scalar_one_or_none()
     if not c:
         raise HTTPException(status_code=404, detail="Sohbet bulunamadı")
     msgs = list((await db.execute(
-        select(Message).where(Message.chat_id == chat_id).order_by(Message.created_at)
+        select(Message).where(Message.chat_id == chat_id).order_by(Message.id)
     )).scalars().all())
-    idx = next((i for i, m in enumerate(msgs) if m.id == message_id), None)
+    path = _active_path(msgs)
+    idx = next((i for i, m in enumerate(path) if m.id == message_id), None)
     if idx is None:
         raise HTTPException(status_code=404, detail="Mesaj bulunamadı")
-    for m in msgs[idx:]:
-        await db.delete(m)
-    c.token_count = sum(m.tokens for m in msgs[:idx])
+    # Ozetlenmis onekten bir mesaj duzenleniyorsa ozet artik gecersiz
+    if idx < (c.summarized_count or 0):
+        _reset_summary(c)
+
+    ch = _children_map(msgs)
+    to_delete_ids: set[int] = set()
+    stack = [m.id for m in path[idx:]]
+    while stack:
+        mid = stack.pop()
+        if mid in to_delete_ids:
+            continue
+        to_delete_ids.add(mid)
+        for child in ch.get(mid, []):
+            stack.append(child.id)
+
+    if to_delete_ids:
+        await db.execute(delete(Message).where(Message.id.in_(to_delete_ids)))
+
+    remaining_path = path[:idx]
+    c.token_count = sum(
+        m.tokens or 0 for m in remaining_path if not getattr(m, "hidden", False)
+    )
     c.updated_at = _now()
     await db.commit()
-    return {"deleted": len(msgs) - idx}
+    return {"deleted": len(to_delete_ids)}
 
 
 @router.post("/{chat_id}/select-branch")
@@ -770,7 +893,8 @@ async def select_branch(
 ):
     """Bir mesaji kardesleri arasinda AKTIF dal yapar (dallanma navigasyonu)."""
     result = await db.execute(select(Chat).where(Chat.id == chat_id, Chat.user_id == user.id))
-    if not result.scalar_one_or_none():
+    c = result.scalar_one_or_none()
+    if not c:
         raise HTTPException(status_code=404, detail="Sohbet bulunamadı")
     m = (await db.execute(
         select(Message).where(Message.id == message_id, Message.chat_id == chat_id)
@@ -780,8 +904,122 @@ async def select_branch(
     _cond = (Message.parent_id.is_(None) if m.parent_id is None else Message.parent_id == m.parent_id)
     await db.execute(update(Message).where(Message.chat_id == chat_id, _cond).values(active=False))
     m.active = True
+    # Dal ozetlenmis onegin icinde degistiyse ozet yeni yolla ortusmez
+    if c.summarized_count:
+        await db.flush()
+        _all = list((await db.execute(
+            select(Message).where(Message.chat_id == chat_id).order_by(Message.id)
+        )).scalars().all())
+        _path_ids = [x.id for x in _active_path(_all)]
+        if m.id in _path_ids and _path_ids.index(m.id) < c.summarized_count:
+            _reset_summary(c)
     await db.commit()
     return {"ok": True}
+
+
+@router.post("/{chat_id}/messages/{message_id}/bookmark")
+async def bookmark_message(
+    chat_id: str,
+    message_id: int,
+    body: Optional[BookmarkIn] = Body(default=None),
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+):
+    c_ok = (await db.execute(
+        select(Chat.id).where(Chat.id == chat_id, Chat.user_id == user.id)
+    )).scalar_one_or_none()
+    if not c_ok:
+        raise HTTPException(status_code=404, detail="Sohbet bulunamadı")
+    m = (await db.execute(
+        select(Message).where(Message.id == message_id, Message.chat_id == chat_id)
+    )).scalar_one_or_none()
+    if not m:
+        raise HTTPException(status_code=404, detail="Mesaj bulunamadı")
+    if body is not None and body.bookmarked is not None:
+        m.bookmarked = body.bookmarked
+    else:
+        m.bookmarked = not bool(m.bookmarked)
+    await db.commit()
+    return {"id": m.id, "bookmarked": bool(m.bookmarked)}
+
+
+@router.post("/{chat_id}/fork")
+async def fork_chat(
+    chat_id: str,
+    body: ForkIn,
+    user: User = Depends(current_user),
+    db: AsyncSession = Depends(get_session),
+):
+    """Aktif yoldaki belirli bir mesaja kadar olan geçmişi yeni bir sohbete çatallar."""
+    c = (await db.execute(
+        select(Chat).where(Chat.id == chat_id, Chat.user_id == user.id)
+    )).scalar_one_or_none()
+    if not c:
+        raise HTTPException(status_code=404, detail="Sohbet bulunamadı")
+
+    count_result = await db.execute(
+        select(func.count()).select_from(Chat).where(Chat.user_id == user.id)
+    )
+    if (count_result.scalar() or 0) >= config.MAX_CHATS_PER_USER:
+        raise HTTPException(status_code=400, detail="Maksimum sohbet sayısına ulaşıldı")
+
+    all_msgs = list((await db.execute(
+        select(Message).where(Message.chat_id == chat_id).order_by(Message.id)
+    )).scalars().all())
+    path = _active_path(all_msgs)
+    idx = next((i for i, m in enumerate(path) if m.id == body.message_id), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Mesaj bulunamadı")
+
+    slice_msgs = path[:idx + 1]
+    keep_summary = bool(c.summary) and len(slice_msgs) >= (c.summarized_count or 0)
+    new_chat = Chat(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        title=f"{(c.title or 'Yeni sohbet')[:110]} (Dal)",
+        model=c.model,
+        system_prompt=c.system_prompt,
+        summary=c.summary if keep_summary else None,
+        summarized_count=(c.summarized_count or 0) if keep_summary else 0,
+        token_count=sum(m.tokens or 0 for m in slice_msgs if not getattr(m, "hidden", False)),
+    )
+    db.add(new_chat)
+    await db.flush()
+
+    prev_new_id: Optional[int] = None
+    for m in slice_msgs:
+        nm = Message(
+            chat_id=new_chat.id,
+            role=m.role,
+            content=m.content,
+            tokens=m.tokens,
+            model=m.model,
+            attachments_json=m.attachments_json,
+            sources_json=m.sources_json,
+            tool_calls_json=m.tool_calls_json,
+            kind=m.kind,
+            hidden=bool(getattr(m, "hidden", False)),
+            thinking=m.thinking,
+            bookmarked=bool(getattr(m, "bookmarked", False)),
+            eval_ms=getattr(m, "eval_ms", None),
+            parent_id=prev_new_id,
+            active=True,
+        )
+        db.add(nm)
+        await db.flush()
+        prev_new_id = nm.id
+
+    proj_links = list((await db.execute(
+        select(ProjectChat.project_id).where(ProjectChat.chat_id == chat_id)
+    )).scalars().all())
+    for pid in proj_links:
+        db.add(ProjectChat(project_id=pid, chat_id=new_chat.id))
+
+    await db.commit()
+    await db.refresh(new_chat)
+    out = _chat_to_dict(new_chat)
+    out["project_ids"] = proj_links
+    return out
 
 
 @router.post("/{chat_id}/regenerate")
@@ -799,21 +1037,70 @@ async def regenerate(
         raise HTTPException(status_code=404, detail="Sohbet bulunamadı")
 
     msgs_result = await db.execute(
-        select(Message).where(Message.chat_id == chat_id).order_by(Message.created_at)
+        select(Message).where(Message.chat_id == chat_id).order_by(Message.id)
     )
     all_messages = list(msgs_result.scalars().all())
     if not all_messages:
         raise HTTPException(status_code=400, detail="Yeniden üretilecek mesaj yok")
 
-    # Son asistan mesajını kaldır (varsa)
-    if all_messages[-1].role == "assistant":
-        last = all_messages.pop()
-        c.token_count = max(0, c.token_count - (last.tokens or 0))
-        await db.delete(last)
+    path = _active_path(all_messages)
+    visible = [m for m in path if not getattr(m, "hidden", False)]
+    if not visible:
+        raise HTTPException(status_code=400, detail="Yeniden üretilecek mesaj yok")
+
+    last_visible = visible[-1]
+    if last_visible.role == "assistant":
+        if len(visible) < 2 or visible[-2].role != "user":
+            raise HTTPException(status_code=400, detail="Son mesaj kullanıcıya ait değil")
+        last_user_msg = visible[-2]
+    elif last_visible.role == "user":
+        last_user_msg = last_visible
+    else:
+        raise HTTPException(status_code=400, detail="Son mesaj kullanıcıya ait değil")
+
+    u_idx = path.index(last_user_msg)
+    trailing = path[u_idx + 1:]
+    if trailing:
+        trailing_ids = [m.id for m in trailing]
+        await db.execute(delete(Message).where(Message.id.in_(trailing_ids)))
+        path = path[:u_idx + 1]
+
+    c.token_count = sum(
+        m.tokens or 0 for m in path if not getattr(m, "hidden", False)
+    )
+    if trailing:
         await db.commit()
 
-    if not all_messages or all_messages[-1].role != "user":
-        raise HTTPException(status_code=400, detail="Son mesaj kullanıcıya ait değil")
+    _summary, _sc = _valid_cursor(c, len(path))
+    rem_msgs = path[_sc:] if _sc > 0 else path
+    gen_msgs = [
+        {
+            "role": m.role,
+            "content": m.content,
+            "tokens": m.tokens,
+            "attachments": m.attachments(),
+        }
+        for m in rem_msgs
+    ]
+    proj_prompts: list[str] = []
+    _p_rows = (await db.execute(
+        select(Project.name, Project.system_prompt)
+        .join(ProjectChat, ProjectChat.project_id == Project.id)
+        .where(ProjectChat.chat_id == chat_id)
+    )).all()
+    for _pname, _psp in _p_rows:
+        if _psp and _psp.strip():
+            proj_prompts.append(f"[Proje: {_pname}]\n{_psp.strip()}")
+
+    sys_parts = [
+        p.strip()
+        for p in (getattr(user, "persona", None), *proj_prompts, c.system_prompt)
+        if p and p.strip()
+    ]
+    if sys_parts:
+        gen_msgs = [
+            {"role": "system", "content": "\n\n".join(sys_parts), "tokens": 0, "attachments": []}
+        ] + gen_msgs
 
     chat_dict = {
         "id": c.id,
@@ -821,13 +1108,11 @@ async def regenerate(
         "title": c.title,
         "token_count": c.token_count,
         "max_tokens": config.MAX_CHAT_TOKENS,
-        "summary": c.summary or "",
-        "summarized_count": c.summarized_count,
-        "messages": [
-            {"role": m.role, "content": m.content,
-             "tokens": m.tokens, "attachments": m.attachments()}
-            for m in all_messages
-        ],
+        "summary": _summary,
+        "summarized_count": 0,
+        "system_prompt": c.system_prompt or "",
+        "persona": getattr(user, "persona", None) or "",
+        "messages": gen_msgs,
     }
 
     # Model bazlı otomatik ayarlar (katalog: num_ctx/num_gpu)
@@ -875,12 +1160,32 @@ async def regenerate(
                 if done_event:
                     ai_content = done_event["content"]
                     ai_tokens = done_event.get("completion_tokens", _estimate_tokens(ai_content))
-                    db.add(Message(chat_id=chat_id, role="assistant", content=ai_content,
-                                   tokens=ai_tokens, model=c.model or config.MODEL_NAME,
-                                   thinking=(done_event.get("thinking") or None)))
-                    c.token_count = c.token_count + ai_tokens
-                    c.updated_at = _now()
-                    await db.commit()
+                    async with database.async_session_maker() as db_stream:
+                        c_fresh = await db_stream.get(Chat, chat_id)
+                        db_stream.add(Message(
+                            chat_id=chat_id,
+                            role="assistant",
+                            content=ai_content,
+                            tokens=ai_tokens,
+                            model=(c_fresh.model if c_fresh else c.model) or config.MODEL_NAME,
+                            thinking=(done_event.get("thinking") or None),
+                            eval_ms=done_event.get("eval_ms"),
+                            parent_id=last_user_msg.id,
+                            active=True,
+                        ))
+                        await db_stream.flush()
+                        _rq2 = await db_stream.execute(
+                            select(Message).where(Message.chat_id == chat_id).order_by(Message.id)
+                        )
+                        _ap2 = _active_path(list(_rq2.scalars().all()))
+                        new_tokens = sum(
+                            m.tokens or 0 for m in _ap2 if not getattr(m, "hidden", False)
+                        )
+                        if c_fresh:
+                            c_fresh.token_count = new_tokens
+                            c_fresh.updated_at = _now()
+                        await db_stream.commit()
+                        c.token_count = new_tokens
                 yield _sse({"type": "done", "token_count": c.token_count,
                             "max_tokens": config.MAX_CHAT_TOKENS, "title": c.title})
         except chat.OllamaError as e:
@@ -926,7 +1231,6 @@ async def upload_file(
     request: Request,
     file: UploadFile = File(...),
     direct_vision: bool = False,
-    caption_model: str = "",
     user: User = Depends(current_user),
     db: AsyncSession = Depends(get_session),
 ):
@@ -942,6 +1246,9 @@ async def upload_file(
     if len(raw) > config.MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(status_code=413, detail=f"Dosya {config.MAX_UPLOAD_MB}MB sınırını aşıyor")
 
+    from ..services.image_perms import can_generate as _can_gen_img
+    _can_edit = bool(config.IMAGE_GEN_ENABLED and _can_gen_img(user))
+
     async def event_stream():
         import asyncio
         q = asyncio.Queue()
@@ -956,7 +1263,7 @@ async def upload_file(
         yield _sse({"type": "progress", "stage": "start", "message": "İşlem başlatılıyor..."})
 
         # Vision modeli doğrudan görsel alıyorsa (direct_vision) Mistral/Tepegöz için
-        # daha yüksek çözünürlük + daha çok görsel; aksi halde caption hattı varsayılanları.
+        # daha yüksek çözünürlük + daha çok görsel.
         _vmax_edge = config.VISION_MAX_EDGE if direct_vision else None
         _vmax_imgs = config.VISION_MAX_IMAGES if direct_vision else None
         task = asyncio.create_task(
@@ -981,36 +1288,28 @@ async def upload_file(
 
         text_content = res["text"]
         image_paths = res["image_paths"]
-        captioned = 0
-        caption_error = None
-
-        # IMAGE_TO_TEXT acikken gorseller yukleme aninda betimlenir (metin
-        # dosya icerigine eklenir). Kapaliysa/direct_vision'da yollar saklanir.
-        if config.IMAGE_TO_TEXT and image_paths and not direct_vision:
-            yield _sse({"type": "progress", "stage": "caption", "message": "Görseller betimleniyor", "current": 0, "total": len(image_paths)})
-            b64s = await asyncio.to_thread(files.load_images_b64, image_paths)
-            parts = []
-            async with queue.slot():
-                for i, b in enumerate(b64s, 1):
-                    try:
-                        desc = await chat.caption_image(b, model=caption_model or None)
-                        if desc:
-                            parts.append(f"### Görsel {i}\n{desc}")
-                            captioned += 1
-                        yield _sse({"type": "progress", "stage": "caption", "message": f"Görsel {i} betimlendi", "current": i, "total": len(b64s)})
-                    except chat.OllamaError as e:
-                        caption_error = str(e)
-                        break
-            if parts:
-                text_content = (text_content + "\n\n## Görsellerin metin dökümü\n\n" + "\n\n".join(parts)).strip()
-            image_paths_to_store = []
-        else:
+        # Tek fotoğraf yüklemesi: orijinal dosya, sohbet ajanının edit_image
+        # aracı için düzenleme kaynağı olarak saklanır (model görsel
+        # yetenekli olmasa da "bunu düzenle" çalışsın).
+        edit_source_path = res["stored_path"] if (res.get("is_image") and _can_edit) else None
+        # Seçili model görsel yetenekli değilse görseller saklanmaz (başka bir
+        # modelle betimleme YOK); kullanıcıya "görsel desteği yok" bildirilir.
+        if direct_vision:
             image_paths_to_store = image_paths
+            images_ignored = 0
+        else:
+            image_paths_to_store = []
+            images_ignored = len(image_paths)
+            if not text_content.strip() and images_ignored and not edit_source_path:
+                yield _sse({"type": "error", "message": "Seçili modelin görsel desteği yok"})
+                return
 
         try:
             pending_files.set(user.username, chat_id, {
                 "name": res["name"], "text": text_content,
-                "num_images": res["num_images"], "image_paths": image_paths_to_store,
+                "num_images": res["num_images"] if direct_vision else 0,
+                "image_paths": image_paths_to_store,
+                "edit_source_path": edit_source_path,
             })
         except Exception:
             pass
@@ -1020,13 +1319,11 @@ async def upload_file(
             "result": {
                 "name": res["name"],
                 "num_images": res["num_images"],
-                "captioned": captioned,
-                "caption_error": caption_error,
-                "mode": ("image_to_text" if (config.IMAGE_TO_TEXT and not direct_vision)
-                         else "direct"),
+                "images_ignored": images_ignored,
                 "text_chars": len(text_content),
                 "truncated": res["truncated"],
                 "has_text": bool(text_content.strip()),
+                "edit_source": bool(edit_source_path),
             }
         })
 

@@ -11,11 +11,15 @@ ddgs senkron oldugundan thread'e devredilir (asyncio.to_thread).
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import re
-from urllib.parse import quote_plus
+import socket
+from urllib.parse import quote_plus, urljoin, urlparse
 
 import httpx
+
+from . import config
 
 logger = logging.getLogger(__name__)
 
@@ -121,12 +125,73 @@ def _extract_readable(html):
         return ""
 
 
+def _is_forbidden_ip(ip_obj) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
+        ip_obj = ip_obj.ipv4_mapped
+    return (
+        ip_obj.is_loopback
+        or ip_obj.is_private
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+        or not ip_obj.is_global
+    )
+
+
+async def _is_safe_public_url(url: str) -> bool:
+    """SSRF koruması: yalnızca genel (public) HTTP/HTTPS adreslerine izin verir."""
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "host.docker.internal") or host.endswith((".localhost", ".local")):
+        return False
+    try:
+        ip_lit = ipaddress.ip_address(host.split("%")[0])
+        return not _is_forbidden_ip(ip_lit)
+    except ValueError:
+        pass
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, host, None)
+    except Exception:
+        return False
+    if not infos:
+        return False
+    for _fam, _type, _proto, _canon, sockaddr in infos:
+        try:
+            ip_str = sockaddr[0].split("%")[0]
+            ip_obj = ipaddress.ip_address(ip_str)
+            if _is_forbidden_ip(ip_obj):
+                return False
+        except Exception:
+            return False
+    return True
+
+
 async def _fetch_one(client, item, per_timeout):
     url = item.get("url", "")
     if not url.startswith("http"):
         return item
     try:
-        r = await asyncio.wait_for(client.get(url), timeout=per_timeout)
+        cur_url = url
+        r = None
+        for _ in range(4):  # ilk istek + en fazla 3 dogrulanmis yonlendirme
+            if not await _is_safe_public_url(cur_url):
+                return item
+            r = await asyncio.wait_for(client.get(cur_url), timeout=per_timeout)
+            if r.status_code in (301, 302, 303, 307, 308):
+                loc = r.headers.get("location")
+                if not loc:
+                    return item
+                cur_url = urljoin(cur_url, loc)
+                continue
+            break
+        if r is None:
+            return item
         ctype = r.headers.get("content-type", "")
         if r.status_code == 200 and "text/html" in ctype:
             txt = _extract_readable(r.text)
@@ -144,7 +209,7 @@ async def fetch_pages(items, k=3, per_timeout=6.0):
     head, tail = items[:k], items[k:]
     try:
         async with httpx.AsyncClient(
-            timeout=per_timeout + 2, follow_redirects=True, headers={"User-Agent": _UA},
+            timeout=per_timeout + 2, follow_redirects=False, headers={"User-Agent": _UA},
         ) as client:
             fetched = await asyncio.gather(*[_fetch_one(client, it, per_timeout) for it in head])
         return list(fetched) + tail
@@ -168,12 +233,7 @@ def build_context(query, items):
             block += "\nIcerik: " + content
         blocks.append(block)
     joined = "\n\n".join(blocks)
-    return (
-        "[WEB ARAMA SONUCLARI]\n"
-        "Asagidaki guncel web kaynaklari '" + query + "' sorgusu icin getirildi. "
-        "Yanitini bu kaynaklara dayandir, kaynak numaralariyla ([1], [2]) atif yap "
-        "ve kaynaklarda olmayan bilgi uydurma.\n\n" + joined
-    )
+    return config.PROMPT_WEB_SEARCH.replace("{query}", query) + "\n\n" + joined
 
 
 async def search_duckduckgo(query, max_results=5):

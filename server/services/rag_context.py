@@ -54,7 +54,7 @@ async def build_project_rag_context(db: AsyncSession, chat_id: str, query: str) 
         .join(Document, Chunk.document_id == Document.id)
         .where(
             Document.id.in_(doc_ids),
-            Document.status.in_(["ready", "ready_warning_images"]),
+            Document.status.in_(["ready", "ready_warning_images", "ready_images_skipped"]),
         )
     )).all()
     if not chunk_rows:
@@ -97,8 +97,5 @@ async def build_project_rag_context(db: AsyncSession, chat_id: str, query: str) 
             "score": round(c["score"], 3),
             "snippet": (c["text"][:160] + ("…" if len(c["text"]) > 160 else "")),
         })
-    ctx = (
-        "Proje Belgeleri (ilgili kesimler). Yaniti bunlara dayandir ve "
-        "kaynak numaralariyla ([1], [2]) atif yap:\n\n" + "\n\n---\n\n".join(ctx_parts)
-    )
+    ctx = config.PROMPT_RAG + "\n\n" + "\n\n---\n\n".join(ctx_parts)
     return ctx, sources

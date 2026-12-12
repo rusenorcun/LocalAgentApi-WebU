@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom'
 import axios from 'axios'
 import { useAuthStore } from './store/authStore'
 import { useTheme } from './hooks/useTheme'
+import { FeedbackViewport } from './components/ui/Feedback'
 import LandingPage from './pages/LandingPage'
 import LoginPage from './pages/LoginPage'
 
@@ -43,8 +44,13 @@ const SettingsPage = lazyPage(() => import('./pages/SettingsPage'))
 const DocsPage = lazyPage(() => import('./pages/DocsPage'))
 const PanelLayout = lazyPage(() => import('./layouts/PanelLayout'))
 const OverviewPage = lazyPage(() => import('./pages/panel/OverviewPage'))
+const SystemMonitorPage = lazyPage(() => import('./pages/panel/SystemMonitorPage'))
 const McpServerPage = lazyPage(() => import('./pages/panel/McpServerPage'))
 const ApiKeysPage = lazyPage(() => import('./pages/panel/ApiKeysPage'))
+const StudioPage = lazyPage(() => import('./pages/StudioPage'))
+const TranslatePage = lazyPage(() => import('./pages/TranslatePage'))
+const StoragePage = lazyPage(() => import('./pages/panel/StoragePage'))
+
 
 function PageFallback() {
   return (
@@ -64,16 +70,16 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
         <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center',
                       justifyContent: 'center', background: 'var(--bg)', padding: 16 }}>
           <div style={{ maxWidth: 480, textAlign: 'center', background: 'var(--surface)',
-                        border: '1px solid var(--border)', borderRadius: 20, padding: 32 }}>
+                        border: '1px solid var(--border)', borderRadius: 12, padding: 32 }}>
             <h2 style={{ color: 'var(--text)', fontSize: 18, marginBottom: 8 }}>Bir şeyler ters gitti</h2>
-            <p style={{ color: 'var(--text-3)', fontSize: 12, fontFamily: 'monospace',
+            <p style={{ color: 'var(--text-3)', fontSize: 12, fontFamily: 'var(--font-mono)',
                         wordBreak: 'break-word', marginBottom: 16 }}>
               {this.state.error.message}
             </p>
             <button
               onClick={() => { this.setState({ error: null }); window.location.href = '/' }}
-              style={{ background: 'var(--grad)', color: '#fff', border: 'none',
-                       borderRadius: 12, padding: '10px 20px', fontWeight: 600, cursor: 'pointer' }}>
+              style={{ background: 'var(--accent)', color: 'var(--accent-fg)', border: 'none',
+                       borderRadius: 8, padding: '10px 20px', fontWeight: 600, cursor: 'pointer' }}>
               Ana sayfaya dön
             </button>
           </div>
@@ -95,7 +101,11 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
     axios.post('/api/v2/auth/refresh', {}, { withCredentials: true })
       .then((r) => {
         if (!cancelled) {
-          useAuthStore.getState().setTokens(r.data.access_token, r.data.username, r.data.role)
+          const store = useAuthStore.getState()
+          store.setTokens(r.data.access_token, r.data.username, r.data.role)
+          if (r.data.theme || r.data.lang) {
+            store.setPreferences(r.data.theme, r.data.lang)
+          }
         }
       })
       .catch(() => {})
@@ -103,7 +113,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true }
   }, [token])
   if (token) return <>{children}</>
-  if (checking) return null // sessiz yenileme sürüyor — kısa boş ekran
+  if (checking) return <PageFallback />
   return <Navigate to="/login" replace />
 }
 
@@ -135,17 +145,23 @@ export default function App() {
           {/* Panel: tek gezinme rayı + üst başlık kabuğu, giriş şart */}
           <Route element={<RequirePanel><PanelLayout /></RequirePanel>}>
             <Route path="/panel" element={<OverviewPage />} />
+            <Route path="/system" element={<SystemMonitorPage />} />
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/chat/:chatId" element={<ChatPage />} />
             <Route path="/admin/*" element={<AdminPage />} />
             <Route path="/settings/*" element={<SettingsPage />} />
             <Route path="/mcp" element={<McpServerPage />} />
             <Route path="/apikeys" element={<ApiKeysPage />} />
+            <Route path="/studio" element={<StudioPage />} />
+            <Route path="/translate" element={<TranslatePage />} />
+            <Route path="/models" element={<StoragePage />} />
           </Route>
+
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
+      <FeedbackViewport />
     </ErrorBoundary>
   )
 }

@@ -23,3 +23,6 @@ export const updatePreferences = (prefs: { theme?: string; lang?: string; defaul
 
 export const changePassword = (current_password: string, new_password: string) =>
   api.patch('/api/v2/auth/me/password', { current_password, new_password })
+
+export const exportUserData = () =>
+  api.get('/api/v2/auth/me/export', { responseType: 'blob' })

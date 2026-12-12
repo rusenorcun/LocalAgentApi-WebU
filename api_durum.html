@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0e1116">
+<meta name="theme-color" content="#0d0d0c">
 <title>API Durumu — rorcun.com</title>
 <style>
   :root { color-scheme: dark; }
@@ -11,16 +11,16 @@
   body {
     margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
     background:
-      radial-gradient(900px 500px at 80% -10%, rgba(74,222,128,.10), transparent 60%),
-      radial-gradient(700px 400px at -10% 110%, rgba(56,189,248,.06), transparent 60%),
-      #0e1116;
-    color: #e8eaed;
+      radial-gradient(900px 500px at 80% -10%, rgba(201,106,59,.10), transparent 60%),
+      radial-gradient(700px 400px at -10% 110%, rgba(201,106,59,.05), transparent 60%),
+      #0d0d0c;
+    color: #edece8;
     font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   .card {
     text-align: center; padding: 44px 40px; max-width: 460px; margin: 16px;
-    background: #161b22; border: 1px solid #2d3748; border-radius: 16px;
-    box-shadow: 0 10px 15px -3px rgba(0,0,0,.35), 0 4px 6px -4px rgba(0,0,0,.35);
+    background: #161614; border: 1px solid #2b2a27; border-radius: 16px;
+    box-shadow: 0 10px 15px -3px rgba(0,0,0,.4), 0 4px 6px -4px rgba(0,0,0,.4);
     animation: in .5s cubic-bezier(.22,1,.36,1);
   }
   @keyframes in { from { opacity: 0; transform: translateY(14px); } }
@@ -30,7 +30,7 @@
   }
   @keyframes pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.05); } }
   h1 { font-size: 19px; margin: 0 0 6px; font-weight: 600; letter-spacing: -.01em; }
-  .sub { color: #8a93a3; font-size: 13px; margin: 0 0 26px; }
+  .sub { color: #9c9a92; font-size: 13px; margin: 0 0 26px; }
   .pill {
     display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 999px;
     font-size: 14px; font-weight: 600; border: 1px solid transparent;
@@ -41,16 +41,16 @@
   .down   { background: rgba(248,113,113,.08); border-color: rgba(248,113,113,.35); color: #fca5a5; }
   .down .led { background: #f87171; box-shadow: 0 0 10px #f87171; }
   .rows {
-    margin-top: 26px; text-align: left; border-top: 1px solid #2d3748; padding-top: 18px;
+    margin-top: 26px; text-align: left; border-top: 1px solid #2b2a27; padding-top: 18px;
   }
   .row {
     display: flex; justify-content: space-between; align-items: center;
     font-size: 13px; padding: 7px 2px;
   }
-  .row .k { color: #5c6678; font-family: "JetBrains Mono", "Fira Code", monospace; }
-  .row .v { color: #e8eaed; font-family: "JetBrains Mono", "Fira Code", monospace; }
-  .hint { margin-top: 20px; font-size: 12px; color: #5c6678; font-family: "JetBrains Mono", "Fira Code", monospace; }
-  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #4ade80; margin-right: 6px; animation: blink 1.4s ease-in-out infinite; }
+  .row .k { color: #7e7c74; font-family: "JetBrains Mono", "Fira Code", monospace; }
+  .row .v { color: #edece8; font-family: "JetBrains Mono", "Fira Code", monospace; }
+  .hint { margin-top: 20px; font-size: 12px; color: #7e7c74; font-family: "JetBrains Mono", "Fira Code", monospace; }
+  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #c96a3b; margin-right: 6px; animation: blink 1.4s ease-in-out infinite; }
   @keyframes blink { 0%,100% { opacity: .3; } 50% { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .card, .logo, .dot { animation: none; } }
 </style>
@@ -60,13 +60,13 @@
     <svg class="logo" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <linearGradient id="bk" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#0f3d2e"/>
-          <stop offset="100%" stop-color="#0f1a24"/>
+          <stop offset="0%" stop-color="#2b2019"/>
+          <stop offset="100%" stop-color="#161614"/>
         </linearGradient>
       </defs>
       <rect width="64" height="64" rx="14" fill="url(#bk)"/>
-      <circle cx="32" cy="32" r="18" fill="none" stroke="#4ade80" stroke-width="4" opacity="0.95"/>
-      <circle cx="32" cy="32" r="7" fill="#4ade80"/>
+      <circle cx="32" cy="32" r="18" fill="none" stroke="#c96a3b" stroke-width="4" opacity="0.95"/>
+      <circle cx="32" cy="32" r="7" fill="#c96a3b"/>
     </svg>
     <h1>API Bağlantı Durumu</h1>
     <p class="sub">api.rorcun.com — arka plan sunucusu sağlık kontrolü</p>
@@ -100,8 +100,8 @@
             document.getElementById('rModel').textContent = d.model || '—';
             var q = d.queue; var qs = '—';
             if (q) {
-              var running = q.running || q.active || 0;
-              var pending = q.pending || q.waiting || 0;
+              var running = q.running ?? q.active ?? 0;
+              var pending = q.queued ?? q.pending ?? q.waiting ?? 0;
               qs = running + ' / ' + pending;
             }
             document.getElementById('rQueue').textContent = qs;

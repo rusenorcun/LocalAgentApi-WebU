@@ -1,9 +1,13 @@
+import type { PromptTemplate } from '../api/prompts'
+
 // Slash komutları / prompt şablonları. Composer'da "/" ile tetiklenir.
 export interface SlashCommand {
   cmd: string
   label: string
   desc: string
   template: string // {input} = komuttan sonraki metin
+  custom?: boolean
+  id?: string
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
@@ -21,19 +25,60 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     template: 'Aşağıdaki kod için kapsamlı birim testleri yaz:\n\n{input}' },
 ]
 
+export function mergeSlashCommands(customPrompts?: PromptTemplate[]): SlashCommand[] {
+  if (!customPrompts?.length) return SLASH_COMMANDS
+  const customCmds: SlashCommand[] = []
+  const seen = new Set<string>()
+  for (const p of customPrompts) {
+    if (p.is_system || !p.shortcut) continue
+    const cmd = p.shortcut.trim().replace(/^\/+/, '')
+    if (!cmd) continue
+    const key = cmd.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    customCmds.push({
+      cmd,
+      label: `/${cmd}`,
+      desc: p.title,
+      template: p.content,
+      custom: true,
+      id: p.id,
+    })
+  }
+  // Özel kısayollar aynı addaki yerleşik komutu geçersiz kılar
+  const builtIns = SLASH_COMMANDS.filter((c) => !seen.has(c.cmd.toLowerCase()))
+  return [...customCmds, ...builtIns]
+}
+
+// "/cmd kalan metin" → şablon + eşleşen özel istem ID'si (varsa).
+export function expandSlashWithMeta(
+  text: string,
+  customPrompts?: PromptTemplate[],
+): { text: string; customId?: string } {
+  const m = /^\/([\wçğıöşüÇĞİÖŞÜ-]+)\s*([\s\S]*)$/.exec(text.trim())
+  if (!m) return { text }
+  const all = mergeSlashCommands(customPrompts)
+  const cmd = all.find((c) => c.cmd.toLowerCase() === m[1].toLowerCase())
+  if (!cmd) return { text }
+  const input = (m[2] || '').trim()
+  let expanded: string
+  if (cmd.template.includes('{input}')) {
+    expanded = cmd.template.split('{input}').join(input)
+  } else {
+    expanded = input ? `${cmd.template}\n\n${input}` : cmd.template
+  }
+  return { text: expanded, customId: cmd.custom ? cmd.id : undefined }
+}
+
 // "/cmd kalan metin" → şablon. Bilinmeyen/komut değilse metni aynen döner.
-export function expandSlash(text: string): string {
-  const m = /^\/([\wçğıöşüÇĞİÖŞÜ]+)\s*([\s\S]*)$/.exec(text.trim())
-  if (!m) return text
-  const cmd = SLASH_COMMANDS.find((c) => c.cmd.toLowerCase() === m[1].toLowerCase())
-  if (!cmd) return text
-  return cmd.template.replace('{input}', (m[2] || '').trim())
+export function expandSlash(text: string, customPrompts?: PromptTemplate[]): string {
+  return expandSlashWithMeta(text, customPrompts).text
 }
 
 // "/" yazılınca eşleşen komutları döndür (boşluk yoksa).
-export function matchSlash(text: string): SlashCommand[] {
+export function matchSlash(text: string, customPrompts?: PromptTemplate[]): SlashCommand[] {
   const t = text.trim()
   if (!t.startsWith('/') || /\s/.test(t)) return []
   const prefix = t.slice(1).toLowerCase()
-  return SLASH_COMMANDS.filter((c) => c.cmd.toLowerCase().startsWith(prefix))
+  return mergeSlashCommands(customPrompts).filter((c) => c.cmd.toLowerCase().startsWith(prefix))
 }

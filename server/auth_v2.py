@@ -28,6 +28,7 @@ from .database import AuditLog, Session, User, async_session_maker, get_session
 
 # ── Argon2id hasher (OWASP önerisi: t=3, m=65536, p=4) ──────────────────────
 _ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
+_DUMMY_HASH = _ph.hash("localagent-dummy-password-constant-time")
 
 # ── Sabitler ─────────────────────────────────────────────────────────────────
 ACCESS_TTL_SECONDS = 15 * 60          # 15 dakika
@@ -150,8 +151,7 @@ async def login(
     user: User | None = result.scalar_one_or_none()
 
     # Zamanlama saldırısı önlemi: kullanıcı yoksa da hash işlemi yap
-    dummy_hash = "$argon2id$v=19$m=65536,t=3,p=4$dummy$dummy"
-    target_hash = user.pass_hash if user else dummy_hash
+    target_hash = user.pass_hash if user else _DUMMY_HASH
 
     # Hesap kilitli mi? (SQLite naive datetime döndürür — _aware ile normalize et)
     locked_until = _aware(user.locked_until) if user else None
