@@ -52,7 +52,7 @@ services:
       - COMFY_OUTPUT_DIR=/comfy-output
       - COMFY_INPUT_DIR=/comfy-input
       - JWT_SECRET=${JWT_SECRET}
-      - MODEL_NAME=${MODEL_NAME:-qwen3.6:35b-a3b-q4_K_M}
+      - MODEL_NAME=${MODEL_NAME:-gpt-oss:20b}
       - NUM_CTX=${NUM_CTX:-8192}
       - API_NUM_CTX=${API_NUM_CTX:-131072}
       - MAX_CHAT_TOKENS=${MAX_CHAT_TOKENS:-250000}

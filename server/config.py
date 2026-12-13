@@ -19,16 +19,17 @@ USERS_DIR.mkdir(parents=True, exist_ok=True)
 
 # --- Ollama ---
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
-MODEL_NAME = os.getenv("MODEL_NAME", "qwen3.6:35b-a3b-q4_K_M")
+MODEL_NAME = os.getenv("MODEL_NAME", "gpt-oss:20b")
 
 # Ozetleme (sohbet ozeti + otomatik kompaktlama) icin model.
 # Bos birakilirsa ana model (MODEL_NAME / kullanici tercihi) kullanilir.
-# Kucuk/hizli bir model onerilir (orn. qwen2.5:7b-instruct, qwen3:4b).
-SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "qwen2.5:7b-instruct")
+# Kucuk/hizli, cok dilli (Turkce) bir model onerilir (orn. gemma4:12b).
+SUMMARY_MODEL = os.getenv("SUMMARY_MODEL", "gemma4:12b")
 
 # RAG icin embedding modeli (Ollama tag'i). Proje belge aramasinda kullanilir;
 # silinirse RAG sessizce devre disi kalir (panelde "yardimci" olarak gorunur).
-EMBED_MODEL = os.getenv("EMBED_MODEL", "bge-m3")
+# Model degisirse eski vektorler uyumsuz olur: belgeler yeniden yuklenmelidir.
+EMBED_MODEL = os.getenv("EMBED_MODEL", "qwen3-embedding:0.6b")
 
 # Web aramasi (SADE hatti):
 #   * Tool destekli model  → arama karari + sorguyu ANA MODEL verir (native
@@ -86,6 +87,9 @@ _DEFAULT_STRATA_MODELS = {
     "strata/qwen4-sansursuz": {"profile": "launch-qwen4-sansursuz", "port": 8083,
                                "title": "Qwen 4 Sansürsüz (Strata)",
                                "desc": "Strata motorunda Qwen4-35B-A3B abliterated: 128K bağlam, araç çağırma ve düşünme."},
+    "strata/qwen3.8-flash-next": {"profile": "launch-qwen3-8", "port": 8084,
+                                  "title": "Qwen 3.8 Flash Next (Strata)",
+                                  "desc": "Strata motorunda Qwen3.8-Flash-Next (IQ3_S): 128K bağlam, araç çağırma ve düşünme."},
 }
 try:
     STRATA_MODELS = json.loads(os.getenv("STRATA_MODELS_JSON", "")) or _DEFAULT_STRATA_MODELS
@@ -105,12 +109,12 @@ API_NUM_CTX = int(os.getenv("API_NUM_CTX", "131072"))
 
 # Model basina API baglami (token). Oncelik: istemci num_ctx > bu sozluk > baglanti degeri > API_NUM_CTX.
 # Web sohbet bundan etkilenmez (NUM_CTX). Degerler RTX 4070 Ti SUPER 16 GB'ta olculdu: baglam alani baştan
-# ayrilir; gemma4:26b 262144'te bile 46 tok/sn verir. qwen4 (56B MoE, 36 GB) zaten kismen CPU'da
+# ayrilir; gemma4 262144'e kadar cikar (26b'de 46 tok/sn olculdu). qwen4 (56B MoE, 36 GB) zaten kismen CPU'da
 # calisir: baglami buyutmek KV onbellegini de CPU'ya tasir, bu yuzden 131072'de tutulur.
 # qwen4-512k ayni agirliklarin 524288 baglamli Modelfile'idir (uzun-baglam API istemcileri icin).
 _DEFAULT_API_MODEL_NUM_CTX = {
     "gpt-oss:20b": 131072,       # model azami
-    "gemma4:26b": 262144,        # model azami
+    "gemma4:12b": 262144,        # model azami
     "qwen4:latest": 131072,      # azami 1048576 (KV CPU'ya tasar)
     "qwen4-512k:latest": 524288, # Modelfile num_ctx
 }

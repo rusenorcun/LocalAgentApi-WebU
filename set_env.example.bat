@@ -37,7 +37,7 @@ REM API baglami (token); web sohbet NUM_CTX'i kullanir, API asagidakileri.
 REM Oncelik: istemci num_ctx > API_MODEL_NUM_CTX > baglanti (panel) degeri > API_NUM_CTX.
 set API_NUM_CTX=131072
 REM Modele ozel API baglami (JSON; 0 = o modeli listeden cikar), varsayilanlarin ustune biner.
-REM Varsayilanlar: gpt-oss:20b=131072, gemma4:26b=262144, qwen4=131072, qwen4-512k=524288.
+REM Varsayilanlar: gpt-oss:20b=131072, gemma4:12b=262144, qwen4=131072, qwen4-512k=524288.
 REM (qwen4 buyuk baglamda KV onbellegini CPU'ya tasir, hiz duser.)
 REM set API_MODEL_NUM_CTX={"qwen4:latest":65536}
 REM GPU kapisi: API/MCP istegi sirada en cok bu kadar saniye bekler (sonra 503 /

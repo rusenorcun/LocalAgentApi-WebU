@@ -543,11 +543,11 @@ async def _update_tool_capabilities() -> None:
 # mevcut DB senkronu bu listeyi kullanir (isim degisikligi mevcut kurulumlara da yansir).
 _MANAGED_CATALOG = [
     {
-        "ollama_name": "qwen3.6:35b-a3b-q4_K_M",
-        "name_i18n_json": '{"tr": "Atlas", "en": "Atlas"}',
-        "desc_i18n_json": '{"tr": "Ana model — günlük kullanım, araştırma, yazım ve genel görevler için dengeli ve güçlü (MoE).", "en": "Main model — balanced and powerful for daily use, research, writing and general tasks (MoE)."}',
-        "strengths_json": '["Genel", "Muhakeme", "Uzun bağlam"]',
-        "speed": 4, "is_default": True, "is_vision": False, "enabled": True, "internal": False,
+        "ollama_name": "gpt-oss:20b",
+        "name_i18n_json": '{"tr": "GPT mini", "en": "GPT mini"}',
+        "desc_i18n_json": '{"tr": "Ana model — en hızlı model; düşünebilir, araç çağırır. Günlük kullanım ve genel görevler.", "en": "Main model — the fastest; thinking-capable with tool calling. Daily use and general tasks."}',
+        "strengths_json": '["Hız", "Genel", "Muhakeme"]',
+        "speed": 5, "is_default": True, "is_vision": False, "enabled": True, "internal": False,
     },
     {
         "ollama_name": "qwen4:latest",
@@ -557,25 +557,11 @@ _MANAGED_CATALOG = [
         "speed": 3, "is_default": False, "is_vision": True, "enabled": True, "internal": False,
     },
     {
-        "ollama_name": "qwen3-vl:30b-a3b-instruct",
-        "name_i18n_json": '{"tr": "Tepegöz", "en": "Tepegoz"}',
-        "desc_i18n_json": '{"tr": "Görsel anlama: ekran görüntüsü, belge, fotoğraf analizi ve OCR.", "en": "Visual understanding: screenshots, documents, photo analysis and OCR."}',
-        "strengths_json": '["Görsel analiz", "OCR", "Multimodal"]',
-        "speed": 3, "is_default": False, "is_vision": True, "enabled": True, "internal": False,
-    },
-    {
-        "ollama_name": "mistral-small3.1:24b",
-        "name_i18n_json": '{"tr": "Korkut Ata", "en": "Korkut Ata"}',
-        "desc_i18n_json": '{"tr": "Hızlı genel amaçlı — araştırma, özetleme, PDF/belge ve görsel destekli. Akıcı.", "en": "Fast general-purpose — research, summarization, PDF/docs, vision-capable. Smooth."}',
-        "strengths_json": '["Hız", "Genel", "Görsel"]',
+        "ollama_name": "gemma4:12b",
+        "name_i18n_json": '{"tr": "Gemma 4", "en": "Gemma 4"}',
+        "desc_i18n_json": '{"tr": "Hızlı, çok dilli (Türkçe) model: görsel anlama, araç çağırma ve düşünme; 256K bağlam.", "en": "Fast multilingual model: vision, tool calling and thinking; 256K context."}',
+        "strengths_json": '["Hız", "Çok dilli", "Görsel"]',
         "speed": 4, "is_default": False, "is_vision": True, "enabled": True, "internal": False,
-    },
-    {
-        "ollama_name": "qwen3-vl:8b",
-        "name_i18n_json": '{"tr": "Görü Mini", "en": "Vision Mini"}',
-        "desc_i18n_json": '{"tr": "Hafif görsel anlama: ekran görüntüsü, fotoğraf ve belge görselleri. Hızlı.", "en": "Lightweight visual understanding: screenshots, photos and document images. Fast."}',
-        "strengths_json": '["Görsel analiz", "Hız"]',
-        "speed": 5, "is_default": False, "is_vision": True, "enabled": True, "internal": False,
     },
 ]
 
@@ -583,7 +569,9 @@ _MANAGED_CATALOG = [
 _DEFAULT_CATALOG = _MANAGED_CATALOG
 
 # Artik kaldirilmis (Ollama'dan silinmis) modeller — secicide gorunup hata vermesin.
-_REMOVED_MODELS = ("qwen3:32b", "qwen2.5-coder:32b", "devstral:24b", "qwen3.8:latest", "qwen3-coder:30b", "gpt-oss:120b")
+_REMOVED_MODELS = ("qwen3:32b", "qwen2.5-coder:32b", "devstral:24b", "qwen3.8:latest", "qwen3-coder:30b", "gpt-oss:120b",
+                   "qwen3.6:35b-a3b-q4_K_M", "qwen3-vl:30b-a3b-instruct", "mistral-small3.1:24b", "qwen3-vl:8b",
+                   "gemma4:26b", "qwen2.5:7b-instruct", "bge-m3")
 
 # Senkronda mevcut satirda guncellenecek alanlar (enabled/is_default admin'e birakilir).
 _SYNC_FIELDS = ("name_i18n_json", "desc_i18n_json", "strengths_json", "speed", "is_vision", "internal")

@@ -204,6 +204,9 @@ async def test_idle_watch_stops_only_when_unused(gate, monkeypatch):
 @pytest.fixture
 def life(monkeypatch):
     """Gercek ensure_loaded/unload; Strata sunucusu ve ajan sahte."""
+    # Testler iki modelle yazildi; config'e yeni Strata modeli eklenince bozulmasin.
+    monkeypatch.setattr(config, "STRATA_MODELS", {k: config.STRATA_MODELS[k]
+                                                  for k in ("strata/qwen4", "strata/qwen4-sansursuz")})
     ns = SimpleNamespace(st={"strata/qwen4": "down", "strata/qwen4-sansursuz": "down"}, calls=[])
 
     async def fake_state(model, timeout=2.0):

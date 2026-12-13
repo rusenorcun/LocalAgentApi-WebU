@@ -17,7 +17,7 @@ CHAT = "/api/v2/openai/v1/chat/completions"
 
 AGREED = {
     "gpt-oss:20b": 131072,
-    "gemma4:26b": 262144,          # azami
+    "gemma4:12b": 262144,          # azami
     "qwen4:latest": 131072,        # azami 1048576: buyuk baglamda KV CPU'ya tasar
     "qwen4-512k:latest": 524288,   # Modelfile num_ctx'i
 }
@@ -31,14 +31,14 @@ def test_defaults_are_the_agreed_values():
 
 
 def test_parse_merges_env_over_defaults():
-    p = config._parse_model_ctx('{"gemma4:26b": 65536, "yeni:1b": 4096}', AGREED)
-    assert p["gemma4:26b"] == 65536 and p["yeni:1b"] == 4096
+    p = config._parse_model_ctx('{"gemma4:12b": 65536, "yeni:1b": 4096}', AGREED)
+    assert p["gemma4:12b"] == 65536 and p["yeni:1b"] == 4096
     assert p["gpt-oss:20b"] == 131072 and len(p) == len(AGREED) + 1
 
 
 def test_parse_zero_removes_an_entry_and_never_mutates_defaults():
     p = config._parse_model_ctx('{"qwen4:latest": 0}', AGREED)
-    assert "qwen4:latest" not in p and "gemma4:26b" in p
+    assert "qwen4:latest" not in p and "gemma4:12b" in p
     assert AGREED["qwen4:latest"] == 131072
 
 
@@ -74,9 +74,9 @@ async def test_options_precedence_request_then_model_then_connection_then_global
     monkeypatch.setattr(config, "API_NUM_CTX", 12345)
     async with database.async_session_maker() as db:
         # model sozlugu, baglanti degerinden once gelir
-        assert (await opts(db, "gemma4:26b", None, {"num_ctx": 99999}))["num_ctx"] == 262144
+        assert (await opts(db, "gemma4:12b", None, {"num_ctx": 99999}))["num_ctx"] == 262144
         # istemcinin gonderdigi num_ctx hepsinden once gelir
-        assert (await opts(db, "gemma4:26b", 4096, {"num_ctx": 99999}))["num_ctx"] == 4096
+        assert (await opts(db, "gemma4:12b", 4096, {"num_ctx": 99999}))["num_ctx"] == 4096
         # sozlukte olmayan model: baglanti degeri
         assert (await opts(db, "bilinmeyen:1b", None, {"num_ctx": 99999}))["num_ctx"] == 99999
         # baglantida deger yoksa: global API_NUM_CTX
@@ -146,7 +146,7 @@ def chat(c, model, **extra):
 
 
 @pytest.mark.parametrize("model,expected", [
-    ("gemma4:26b", 262144), ("gpt-oss:20b", 131072),
+    ("gemma4:12b", 262144), ("gpt-oss:20b", 131072),
     ("qwen4:latest", 131072), ("qwen4", 131072), ("qwen4-512k:latest", 524288),
     ("bilinmeyen:1b", 50000),                      # sozlukte yok -> baglanti degeri
 ])
@@ -158,9 +158,9 @@ async def test_chat_endpoint_sends_the_per_model_context_to_ollama(chat_env, mod
 
 async def test_chat_endpoint_stream_and_request_override(chat_env):
     cap, c = chat_env
-    assert (await chat(c, "gemma4:26b", stream=True)).status_code == 200
+    assert (await chat(c, "gemma4:12b", stream=True)).status_code == 200
     assert cap.bodies[0]["options"]["num_ctx"] == 262144               # akisli yol ayni yuku kullanir
-    assert (await chat(c, "gemma4:26b", num_ctx=8192)).status_code == 200
+    assert (await chat(c, "gemma4:12b", num_ctx=8192)).status_code == 200
     assert cap.bodies[1]["options"]["num_ctx"] == 8192                 # istemci istegi her seyden once
 
 
@@ -202,7 +202,7 @@ def via_proxy(c, path, body):
 
 async def test_proxy_applies_the_per_model_context(proxy_env):
     seen, c = proxy_env
-    assert (await via_proxy(c, "api/chat", {"model": "gemma4:26b", "messages": []})).status_code == 200
+    assert (await via_proxy(c, "api/chat", {"model": "gemma4:12b", "messages": []})).status_code == 200
     assert (await via_proxy(c, "api/generate", {"model": "qwen4:latest", "prompt": "x"})).status_code == 200
     assert (await via_proxy(c, "api/chat", {"model": "bilinmeyen:1b", "messages": []})).status_code == 200
     assert [b["options"]["num_ctx"] for _p, b in seen] == [262144, 131072, 50000]
@@ -210,7 +210,7 @@ async def test_proxy_applies_the_per_model_context(proxy_env):
 
 async def test_proxy_keeps_the_clients_own_context_and_skips_other_paths(proxy_env):
     seen, c = proxy_env
-    await via_proxy(c, "api/chat", {"model": "gemma4:26b", "messages": [], "options": {"num_ctx": 2048, "temperature": 0.1}})
-    await via_proxy(c, "api/embed", {"model": "gemma4:26b", "input": "x"})
+    await via_proxy(c, "api/chat", {"model": "gemma4:12b", "messages": [], "options": {"num_ctx": 2048, "temperature": 0.1}})
+    await via_proxy(c, "api/embed", {"model": "gemma4:12b", "input": "x"})
     assert seen[0][1]["options"] == {"num_ctx": 2048, "temperature": 0.1}
     assert "options" not in seen[1][1]                                 # embed yolunda baglam eklenmez
