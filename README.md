@@ -256,3 +256,49 @@ AIDER_SETUP.md  Aider ile uzak vibe coding rehberi
 #   T u r k i s h I M E 
  
  
+
+## Ana makine: Wake-on-LAN ile açma, boştayken kapatma
+
+LLM'lerin çalıştığı Windows ana makine (192.168.1.100) her zaman açık olmak zorunda değil:
+
+- **Açıksa** istekler her zamanki gibi gider; makineye hiç dokunulmaz ve **otomatik kapatılmaz**.
+- **Kapalıysa** LLM gerektiren ilk istekte (sohbet mesajı, `/v1`, Ollama proxy, görsel, çeviri, RAG…)
+  sunucu sihirli paket yollar ve Ollama yanıt verene kadar bekler (`WOL_WAKE_TIMEOUT_S`, vars. 240 sn;
+  süre dolarsa 503). Sohbet listesi, giriş, ayarlar gibi istekler makineyi uyandırmaz.
+- Makine **WoL ile açıldıysa** ve son istekten/GPU işinden/arka plan üretiminden bu yana
+  `WOL_IDLE_SHUTDOWN_S` (vars. 30 dk) geçtiyse kapatma istenir. Ana makinedeki ajan 3 dk geri sayar:
+  - Makine **kullanılıyorsa** (oturum açık, kilitsiz, son klavye/fare < 10 dk) ekranda geri sayımlı
+    **"Kapatmayı iptal et"** penceresi çıkar. İptal edilirse makine kullanıcıya geçmiş sayılır ve bir
+    sonraki WoL uyandırmasına kadar otomatik kapatılmaz.
+  - **Kullanılmıyorsa** hiçbir bildirim görünmez; 3 dk sonra kapanır.
+  - Geri sayım sırasında yeni istek gelirse kapatma iptal edilir.
+
+Durum: `GET /api/v2/health` → `host_power`.
+
+### Kurulum
+
+**Ana makine (Windows, yönetici PowerShell):**
+
+1. `llm-makinesi-ayarlari.ps1` (ağ kartında WoL, Hızlı Başlatma kapalı) — BIOS'ta da "Wake on LAN /
+   Power On By PCI-E" açık, "ErP" kapalı olmalı.
+2. `powershell -ExecutionPolicy Bypass -File scripts\install_guc_yonetimi.ps1` — oturum açılışında
+   bildirim yardımcısını (`scripts\guc_bildirim.vbs`) başlatan görevi kurar, Strata Agent'ı yeni
+   `/power/*` uçlarıyla yeniden başlatır ve kapatma yetkisini doğrular.
+
+**Sunucu (`.env`):**
+
+```
+WOL_ENABLED=true
+WOL_MAC=D8:43:AE:61:05:20
+# WOL_BROADCAST=255.255.255.255      # gerekirse 192.168.1.255 ekleyin (virgülle)
+# WOL_IDLE_SHUTDOWN_S=1800
+# WOL_SHUTDOWN_DELAY_S=180
+```
+
+Sonra `docker compose up -d --build`. Uygulama Docker köprü ağında olduğundan yayın paketi LAN'a
+çıkamaz; paketi host ağındaki **`wol-relay`** servisi (`scripts/wol_relay.py`) gönderir — uygulama
+`data/wol/uyandir.json` dosyasına istek yazar, relay bunu görünce yayınlar (port açmaz). Elle deneme:
+`docker exec localagent-wol-relay python /app/wol_relay.py D8:43:AE:61:05:20`.
+
+Not: ComfyUI oturum açılışında başlar; WoL ile oturum açılmadan uyanan makinede görsel üretimi için
+ComfyUI'nin de açılışta (oturumsuz) başlaması gerekir.

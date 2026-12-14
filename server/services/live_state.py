@@ -34,6 +34,7 @@ def begin(chat_id: str) -> None:
         "sources": [],           # web/RAG kaynaklari
         "finished": False,
         "error": None,
+        "waking": False,         # ana makine Wake-on-LAN ile uyandiriliyor
     }
 
 
@@ -46,6 +47,8 @@ def push(chat_id: str, ev: dict) -> None:
 
     if t == "status":
         st["status"] = {"status": ev.get("status"), "message": ev.get("message")}
+    elif t == "wake":
+        st["waking"] = ev.get("state") == "waking"
     elif t == "queue":
         st["queued"] = ev.get("position")
         st["status"] = {"status": "queue",
@@ -70,10 +73,12 @@ def push(chat_id: str, ev: dict) -> None:
         if items:
             st["sources"].extend(items)
     elif t == "done":
+        st["waking"] = False
         st["finished"] = True
         st["finished_at"] = time.time()
         st["status"] = None
     elif t == "error":
+        st["waking"] = False
         st["error"] = ev.get("message") or "Hata"
         st["finished"] = True
         st["finished_at"] = time.time()
@@ -84,6 +89,7 @@ def finish(chat_id: str) -> None:
     """Uretim gorevi sonlandi (herhangi bir yoldan) — okunur isaretle."""
     st = _STATES.get(chat_id)
     if st is not None and not st["finished"]:
+        st["waking"] = False
         st["finished"] = True
         st["finished_at"] = time.time()
         st["status"] = None
@@ -112,6 +118,7 @@ def snapshot(chat_id: str) -> dict:
         "error": st["error"],
         "elapsed": int(now - st["started"]),
         "queued": st["queued"],
+        "waking": st["waking"],
         "status": st["status"],
         "text": "".join(st["text_parts"]),
         "thinking": "".join(st["thinking_parts"]),

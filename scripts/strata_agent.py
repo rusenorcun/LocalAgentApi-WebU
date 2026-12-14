@@ -11,6 +11,16 @@ uzerinden profilleri yonetir:
   POST /start   {"profile": NAME}  -> strata runtime start --json (hazir olana kadar bekler)
   POST /stop    {"profile": NAME}  -> strata runtime stop --json (+ port hala aciksa surec agaci)
 
+Guc yonetimi (sunucudaki services/host_power.py; WoL ile acilan makineyi bosta kapatir):
+
+  GET  /power/status                  -> {state: idle|pending|cancelled|shutting_down|error, ...}
+  POST /power/shutdown {"delay_s": N} -> N sn geri sayim, sonra kapat. Makine o an kullaniliyorsa
+                                         (oturum acik, kilitsiz, son giris < POWER_IN_USE_IDLE_S)
+                                         notify=true olur ve oturumdaki guc_bildirim.ps1 iptal
+                                         edilebilir bir pencere gosterir; degilse hicbir sey gorunmez.
+  POST /power/cancel {"reason": R}    -> geri sayimi iptal eder (R="user": kullanici iptal etti)
+  POST /power/session {...}           -> oturumdaki guc_bildirim.ps1'in nabzi (bosta sure, kilit)
+
 Guvenlik: yalniz 127.0.0.1'de dinler (Docker Desktop host.docker.internal'i host
 loopback'ine yonlendirir) ve her istekte X-Strata-Token basligi ister. Token
 data/.strata_agent_token dosyasindadir; ilk calismada uretilir ve container ayni
@@ -218,6 +228,129 @@ def do_stop(profile: str) -> dict:
         return data
 
 
+# ── Guc yonetimi ─────────────────────────────────────────────────────────────
+
+POWER_IN_USE_IDLE_S = int(os.getenv("POWER_IN_USE_IDLE_S", "600"))
+_SESSION_FRESH_S = 20.0
+_SHUTDOWN_STUCK_S = 600.0
+_power_lock = threading.Lock()
+_power: dict = {"state": "idle", "deadline": None, "reason": None, "notify": False,
+                "seq": 0, "at": None, "error": None}
+_session: dict = {"ts": 0.0, "idle_s": None, "locked": None, "user": None}
+_can_shutdown: bool | None = None
+
+
+def _in_use() -> bool:
+    """Oturumdaki kullanici makineyi kullaniyor mu (guc_bildirim.ps1 nabzina gore)."""
+    s = _session
+    return (time.time() - s["ts"] < _SESSION_FRESH_S and not s["locked"]
+            and s["idle_s"] is not None and s["idle_s"] < POWER_IN_USE_IDLE_S)
+
+
+def _shutdown_privilege() -> bool | None:
+    global _can_shutdown
+    if _can_shutdown is None and os.name == "nt":
+        try:
+            out = subprocess.run(["whoami", "/priv"], capture_output=True, text=True, timeout=10,
+                                 encoding="oem", errors="replace",
+                                 creationflags=_CREATE_NO_WINDOW).stdout
+            _can_shutdown = "SeShutdownPrivilege" in out
+        except Exception:
+            pass
+    return _can_shutdown
+
+
+def power_status() -> dict:
+    with _power_lock:
+        d = {k: v for k, v in _power.items() if k != "seq"}
+        if d["state"] == "pending" and d["deadline"]:
+            d["remaining_s"] = max(0, round(d["deadline"] - time.time()))
+        d["in_use"] = _in_use()
+        age = time.time() - _session["ts"]
+        d["session"] = None if _session["ts"] == 0 else {
+            "age_s": round(age), "idle_s": _session["idle_s"], "locked": _session["locked"],
+            "user": _session["user"]}
+    d["can_shutdown"] = _shutdown_privilege()
+    d["ok"] = True
+    return d
+
+
+def _do_shutdown(force: bool) -> None:
+    # Kimse kullanmiyorsa /f: kaydedilmemis bir uygulama kapanmayi sonsuza dek bekletmesin.
+    # Kullanici uyarildiysa /f yok: Windows kapanmayi engelleyen uygulamalari gosterir.
+    cmd = ["shutdown", "/s", "/t", "0", "/d", "p:0:0"] + (["/f"] if force else [])
+    _log(f"guc: kapatiliyor ({' '.join(cmd)})")
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=30,
+                           encoding="oem" if os.name == "nt" else None, errors="replace",
+                           creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0)
+        if p.returncode != 0:
+            raise RuntimeError((p.stderr or p.stdout or f"cikis {p.returncode}").strip())
+        # Hala calisiyorsak kapanma engellendi (or. kaydedilmemis belge): sunucu tekrar denesin.
+        time.sleep(_SHUTDOWN_STUCK_S)
+        raise RuntimeError(f"kapatma komutu verildi ama makine {_SHUTDOWN_STUCK_S:.0f} sn icinde kapanmadi")
+    except Exception as e:
+        _log(f"guc: kapatma basarisiz: {e}")
+        with _power_lock:
+            _power.update(state="error", error=str(e), at=time.time())
+
+
+def _countdown(seq: int) -> None:
+    while True:
+        with _power_lock:
+            if _power["seq"] != seq or _power["state"] != "pending":
+                return
+            if _in_use():
+                _power["notify"] = True       # kullanici geri sayim sirasinda geldi
+            remaining = _power["deadline"] - time.time()
+            if remaining <= 0:
+                _power.update(state="shutting_down", at=time.time())
+                notified = _power["notify"]
+                break
+        time.sleep(min(1.0, max(0.05, remaining)))
+    _do_shutdown(force=not notified)
+
+
+def power_shutdown(delay_s) -> dict:
+    try:
+        delay = max(0, min(3600, int(delay_s)))
+    except (TypeError, ValueError):
+        delay = 180
+    with _power_lock:
+        if _power["state"] in ("pending", "shutting_down"):
+            return {"ok": True, "already": True, "state": _power["state"], "notify": _power["notify"]}
+        _power["seq"] += 1
+        _power.update(state="pending", deadline=time.time() + delay, reason=None,
+                      notify=_in_use(), at=time.time(), error=None)
+        seq, notify = _power["seq"], _power["notify"]
+    threading.Thread(target=_countdown, args=(seq,), daemon=True).start()
+    _log(f"guc: {delay} sn sonra kapatma istendi (bildirim: {notify})")
+    return {"ok": True, "state": "pending", "delay_s": delay, "notify": notify}
+
+
+def power_cancel(reason) -> dict:
+    reason = reason if isinstance(reason, str) and len(reason) <= 64 else "bilinmiyor"
+    with _power_lock:
+        if _power["state"] != "pending":
+            return {"ok": False, "state": _power["state"], "error": "bekleyen kapatma yok"}
+        _power["seq"] += 1
+        _power.update(state="cancelled", reason=reason, deadline=None, at=time.time())
+    _log(f"guc: kapatma iptal edildi ({reason})")
+    return {"ok": True, "state": "cancelled", "reason": reason}
+
+
+def power_session(body: dict) -> dict:
+    try:
+        idle = float(body.get("idle_s"))
+    except (TypeError, ValueError):
+        idle = None
+    user = body.get("user")
+    with _power_lock:
+        _session.update(ts=time.time(), idle_s=idle, locked=bool(body.get("locked")),
+                        user=user if isinstance(user, str) and len(user) <= 64 else None)
+    return power_status()
+
+
 class Handler(BaseHTTPRequestHandler):
     token = ""
 
@@ -249,6 +382,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._authorized():
             return self._send(401, {"ok": False, "error": "yetkisiz"})
+        if url.path == "/power/status":
+            return self._send(200, power_status())
         if url.path == "/status":
             profile = self._profile((parse_qs(url.query).get("profile") or [""])[0])
             if profile:
@@ -268,6 +403,14 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self._send(400, {"ok": False, "error": "gecersiz JSON"})
         path = urlparse(self.path).path
+        if not isinstance(body, dict):
+            return self._send(400, {"ok": False, "error": "gecersiz govde"})
+        if path == "/power/shutdown":
+            return self._send(200, power_shutdown(body.get("delay_s", 180)))
+        if path == "/power/cancel":
+            return self._send(200, power_cancel(body.get("reason")))
+        if path == "/power/session":
+            return self._send(200, power_session(body))
         if path not in ("/start", "/stop"):
             return self._send(404, {"ok": False, "error": "bulunamadi"})
         profile = self._profile(body.get("profile"))

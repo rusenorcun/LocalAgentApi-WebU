@@ -37,13 +37,14 @@ async def test_image_evicts_all_big_models_and_holds_the_gate(monkeypatch):
     assert model_gate.stats()["busy"] is False
 
 
-async def test_image_spares_api_models_when_the_gate_is_disabled(monkeypatch):
+async def test_image_waits_for_api_request_then_unloads_its_model_when_gate_disabled(monkeypatch):
     # Kapi kapaliyken (SEQUENTIAL_MODEL_LOADING=false) API istegi sirada beklemez ama model
-    # yine de "API'de aktif" sayilir ve gorsel oncesi bosaltma onu atlar (eski davranis).
+    # "API'de aktif" sayilir: istek ortasinda bosaltilmaz. Gorsel isi istegin bitmesini
+    # bekler, sonra modeli bosaltir — ComfyUI ile buyuk model ust uste binmez.
     unloaded = []
 
     async def fake_loaded(client):
-        return ["qwen3.6:35b"]
+        return [n for n in ["qwen3.6:35b"] if n not in unloaded]
 
     async def fake_size(client, name):
         return 22e9
@@ -55,10 +56,26 @@ async def test_image_spares_api_models_when_the_gate_is_disabled(monkeypatch):
     monkeypatch.setattr(model_gate, "_model_size", fake_size)
     monkeypatch.setattr(model_gate, "_unload", fake_unload)
     monkeypatch.setattr(config, "SEQUENTIAL_MODEL_LOADING", False)
-    async with model_gate.api_use("qwen3.6:35b"):
+    api_done = asyncio.Event()
+    seen = []
+
+    async def api_call():
+        async with model_gate.api_use("qwen3.6:35b"):
+            await api_done.wait()
+
+    async def image_job():
         async with model_gate.image():
-            pass
-    assert unloaded == []
+            seen.append(list(unloaded))
+
+    api = asyncio.create_task(api_call())
+    await asyncio.sleep(0.05)
+    img = asyncio.create_task(image_job())
+    await asyncio.sleep(0.7)
+    assert unloaded == [] and seen == []             # API istegi suruyor: dokunulmaz
+    api_done.set()
+    await asyncio.wait_for(asyncio.gather(api, img), 5.0)
+    assert unloaded == ["qwen3.6:35b"]
+    assert seen == [["qwen3.6:35b"]]                 # gorsel, model ciktiktan sonra basladi
 
 
 async def test_image_job_waits_for_a_running_api_model_and_api_waits_for_the_image(monkeypatch):

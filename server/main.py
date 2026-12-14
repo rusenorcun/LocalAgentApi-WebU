@@ -37,6 +37,8 @@ from .routers import images_api as images_api_router
 from .routers import translate as translate_router
 from .security import SecurityHeadersMiddleware, limiter
 from .services import model_gate
+from .services.host_power import HostPowerMiddleware
+from .services.host_power import stats as host_power_stats
 
 
 @asynccontextmanager
@@ -48,9 +50,13 @@ async def lifespan(app):
     # Uygulama yeniden basladiginda Strata acik kaldiysa bosta-durdurma sayaci da calissin.
     from .services import strata
     strata.start_idle_watch()
+    # Ana makine Wake-on-LAN + bosta kapatma izleyicisi (WOL_ENABLED=true ise).
+    from .services import host_power
+    host_power.start()
     try:
         yield
     finally:
+        await host_power.stop()
         await image_jobs.stop()
 
 
@@ -62,6 +68,8 @@ app = FastAPI(
 )
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+# En icte: LLM isteginden once ana makineyi uyandirir, istek bitene kadar mesgul sayar.
+app.add_middleware(HostPowerMiddleware)
 app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
@@ -98,6 +106,7 @@ async def health_v2():
         "model": config.MODEL_NAME,
         "queue": queue.stats,
         "model_gate": model_gate.stats(),
+        "host_power": host_power_stats(),
     }
 
 

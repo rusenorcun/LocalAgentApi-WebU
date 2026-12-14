@@ -70,6 +70,7 @@ export const selectBranch = (chatId: string, messageId: number) =>
 export interface LiveState {
   active: boolean; finished: boolean; error?: string | null
   elapsed?: number; queued?: number | null
+  waking?: boolean
   status?: { status?: string; message?: string } | null
   text?: string; thinking?: string
   tools?: string[]; sources_count?: number

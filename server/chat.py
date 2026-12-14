@@ -293,7 +293,7 @@ async def stream_chat(chat: dict, images: list[str] | None = None, gen_options: 
                         eval_ns = chunk.get("eval_duration") or 0
                         eval_ms = int(eval_ns // 1_000_000) if eval_ns else int((time.monotonic() - t_start) * 1000)
                         break
-    except strata.StrataError as e:
+    except (strata.StrataError, model_gate.GateTimeout) as e:
         raise OllamaError(str(e))
     except httpx.ConnectError:
         raise OllamaError("Ollama'ya baglanilamadi (127.0.0.1:11434 calisiyor mu?)")
@@ -461,7 +461,7 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
                             eval_ns = chunk.get("eval_duration") or 0
                             total_eval_ms += int(eval_ns // 1_000_000) if eval_ns else int((time.monotonic() - round_t0) * 1000)
                             break
-        except strata.StrataError as e:
+        except (strata.StrataError, model_gate.GateTimeout) as e:
             raise OllamaError(str(e))
         except httpx.ConnectError:
             raise OllamaError("Ollama'ya baglanilamadi (127.0.0.1:11434 calisiyor mu?)")
@@ -591,7 +591,7 @@ async def _generate(messages: list[dict], num_ctx: int, model: str | None = None
         async with model_gate.internal(payload["model"]), httpx.AsyncClient(timeout=timeout) as client:
             data = await _chat_once(client, payload)
             return (data.get("message") or {}).get("content", "").strip()
-    except strata.StrataError as e:
+    except (strata.StrataError, model_gate.GateTimeout) as e:
         raise OllamaError(str(e))
     except httpx.ConnectError:
         raise OllamaError("Ollama'ya baglanilamadi")

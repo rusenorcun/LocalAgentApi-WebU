@@ -19,7 +19,13 @@ SEQUENTIAL_MODEL_LOADING kapaliyken model talepleri. Gorsel talebi her zaman uyg
 
 API baglantilari (/v1, Ollama proxy, MCP): ayni kapidan gecer ama bekleme suresi
 config.GATE_QUEUE_TIMEOUT_S ile sinirlidir (GateTimeout). keep_alive en fazla
-config.API_KEEP_ALIVE olur. API'de aktif modeller (stats()["api_models"]) bosaltilmaz.
+config.API_KEEP_ALIVE olur. API'de istegi suren modeller (stats()["api_models"]) istek
+ortasinda bosaltilmaz: lider, istekleri bitene kadar bekler, sonra bosaltir.
+
+Ust uste binme yok: lider, bosaltilan modeller /api/ps'ten dusene kadar yeni modeli
+yuklemez. MODEL_UNLOAD_TIMEOUT asilinca uyari yazar ve bosaltma istegini yineler;
+MODEL_UNLOAD_MAX_WAIT asilinca talep UnloadTimeout ile reddedilir (ayni donemin diger
+talepleri de). Boylece eski model bellekteyken yenisi asla yuklenmeye baslamaz.
 
 Strata modelleri ("strata/<ad>", services/strata.py): her zaman buyuk model talebidir
 (SEQUENTIAL_MODEL_LOADING kapali olsa bile — Strata ile Ollama'nin buyuk modeli ayni
@@ -44,6 +50,8 @@ log = logging.getLogger(__name__)
 
 _api_active: Counter = Counter()     # API'de aktif modeller (normalize ad -> istek sayisi)
 
+_RESEND_UNLOAD_S = 5.0               # bosalmayan modele bosaltma istegini yineleme alt siniri
+
 _sizes: dict[str, int] = {}          # /api/tags boyut onbellegi (normalize ad -> bayt)
 _sizes_at = 0.0
 _SIZES_TTL = 300.0
@@ -63,6 +71,10 @@ class GateTimeout(Exception):
     """Sirada beklerken zaman asimi (API/MCP istekleri)."""
 
 
+class UnloadTimeout(GateTimeout):
+    """Onceki buyuk model MODEL_UNLOAD_MAX_WAIT icinde bellekten cikmadi."""
+
+
 @dataclass(eq=False)
 class _Claim:
     kind: str                        # "model" | "image"
@@ -74,6 +86,7 @@ class _Claim:
 @dataclass(eq=False)
 class _Period:
     ready: asyncio.Event = field(default_factory=asyncio.Event)
+    error: "BaseException | None" = None      # lider hazirlikta basarisiz oldu
 
 
 @dataclass(eq=False)
@@ -251,8 +264,13 @@ async def _unload(client: httpx.AsyncClient, name: str) -> None:
 
 async def _evict_other_big(client: httpx.AsyncClient, model: str, keep: str | None,
                            all_models: bool = False) -> None:
-    """all_models=True: kucukler dahil TUM Ollama modellerini bosaltir (Strata icin:
-    Strata'nin uzman onbellegi bos VRAM'e gore boyutlanir)."""
+    """Hedef disindaki buyuk modelleri bosaltir ve /api/ps'ten dusmelerini bekler.
+
+    all_models=True: kucukler dahil TUM Ollama modellerini bosaltir (Strata icin:
+    Strata'nin uzman onbellegi bos VRAM'e gore boyutlanir).
+    API'de istegi suren model istek ortasinda bosaltilmaz; istek bitince bosaltilir.
+    Modeller MODEL_UNLOAD_MAX_WAIT icinde cikmazsa UnloadTimeout (yeni model yuklenmez).
+    """
     spare = {_norm(model), _norm(keep)}
     loaded = await _loaded_models(client)
     if not loaded:
@@ -260,30 +278,49 @@ async def _evict_other_big(client: httpx.AsyncClient, model: str, keep: str | No
     victims = {}
     for n in loaded:
         k = _norm(n)
-        if k in spare or k in _api_active:
+        if k in spare:
             continue
         if all_models or _is_big(await _model_size(client, n)):
             victims[k] = n
     if not victims:
         return
-    log.info("Buyuk model sirasi: %s oncesi bosaltiliyor: %s", _norm(model), list(victims.values()))
-    for name in victims.values():
-        await _unload(client, name)
+    log.info("Buyuk model sirasi: %s oncesi bosaltiliyor: %s", _norm(model) or "gorsel/strata",
+             list(victims.values()))
 
-    deadline = time.monotonic() + config.MODEL_UNLOAD_TIMEOUT
+    t0 = time.monotonic()
+    warn_at = t0 + config.MODEL_UNLOAD_TIMEOUT
+    deadline = t0 + max(config.MODEL_UNLOAD_MAX_WAIT, config.MODEL_UNLOAD_TIMEOUT)
+    sent: dict[str, float] = {}                    # model -> son bosaltma istegi (monotonic)
     remaining = list(victims.values())
-    while time.monotonic() < deadline:
+    warned = False
+    while True:
+        now = time.monotonic()
+        for n in remaining:
+            k = _norm(n)
+            if k in _api_active:                  # istegi suruyor: bitmesini bekle
+                continue
+            # Ilk istek hemen; bosalmadiysa (orn. araya baska istek girdi) yinele
+            if k not in sent or now - sent[k] >= max(config.MODEL_UNLOAD_TIMEOUT, _RESEND_UNLOAD_S):
+                sent[k] = now
+                await _unload(client, n)
         await asyncio.sleep(0.5)
         loaded = await _loaded_models(client)
         if loaded is None:
             return
-        remaining = [n for n in loaded if _norm(n) in victims and _norm(n) not in _api_active]
+        remaining = [n for n in loaded if _norm(n) in victims]
         if not remaining:
             return
-    # Ollama, istegi suren modeli istek bitene kadar bosaltmaz (orn. MCP
-    # relay'in dogrudan cagrisi). Sonsuza dek beklemek yerine devam et.
-    log.warning("Buyuk model sirasi: %s %.0f sn icinde bosalmadi; devam ediliyor",
-                remaining, config.MODEL_UNLOAD_TIMEOUT)
+        now = time.monotonic()
+        if not warned and now >= warn_at:
+            warned = True
+            log.warning("Buyuk model sirasi: %s %.0f sn icinde bosalmadi; bekleniyor "
+                        "(yeni model, eskisi cikmadan yuklenmeyecek)",
+                        remaining, config.MODEL_UNLOAD_TIMEOUT)
+        if now >= deadline:
+            raise UnloadTimeout(
+                f"Önceki model bellekten çıkmadı ({', '.join(remaining)}); "
+                f"{_norm(model) or 'yeni iş'} {now - t0:.0f} sn sonra iptal edildi. "
+                f"Biraz sonra tekrar deneyin.")
 
 
 async def _is_big_model(model: str) -> bool:
@@ -304,6 +341,8 @@ async def _prepare(claim: _Claim) -> None:
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 await _evict_other_big(client, "", None, all_models=True)
+        except UnloadTimeout:
+            raise
         except Exception:
             log.warning("Strata oncesi Ollama bosaltma basarisiz", exc_info=True)
         await strata.ensure_loaded(claim.model)
@@ -319,6 +358,8 @@ async def _prepare(claim: _Claim) -> None:
                 await _evict_other_big(client, "", None)
             else:
                 await _evict_other_big(client, claim.model, claim.keep)
+    except UnloadTimeout:
+        raise
     except Exception:
         log.warning("Buyuk model sirasi kontrolu basarisiz", exc_info=True)
 
@@ -348,10 +389,23 @@ async def acquire(model: str | None, *, kind: str = "model", timeout: float | No
         if waiter.leader:
             try:
                 await _prepare(claim)
+            except BaseException as e:
+                waiter.period.error = e
+                raise
             finally:
                 waiter.period.ready.set()
         else:
             await waiter.period.ready.wait()
+            err = waiter.period.error
+            if isinstance(err, UnloadTimeout):
+                # Lider eski modeli bosaltamadi: bu donemde yukleme yapilmaz
+                raise UnloadTimeout(str(err))
+            if isinstance(err, asyncio.CancelledError):
+                # Lider hazirlik ortasinda iptal edildi: bosaltmayi bu talep tamamlasin
+                await _prepare(claim)
+            elif err is not None:
+                # Lider hazirlikta dustu (orn. Strata yuklenemedi): ayni hatayi gor
+                raise err
     except asyncio.TimeoutError:
         _remove_waiter(waiter)
         raise GateTimeout(f"{timeout:g} sn: {key or kind}") from None

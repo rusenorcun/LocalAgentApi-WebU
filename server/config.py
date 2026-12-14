@@ -55,8 +55,12 @@ BIG_MODEL_MIN_GB = float(os.getenv("BIG_MODEL_MIN_GB", "10"))
 # Yardimci (companion) model keep_alive'i: orkestrator bellekte kalir, yardimci
 # is biter bitmez cikar ("0" = hemen).
 SUB_MODEL_KEEP_ALIVE = os.getenv("SUB_MODEL_KEEP_ALIVE", "0")
-# Bosaltmanin /api/ps'te gorulmesi icin azami bekleme (sn). Asilirsa devam edilir.
+# Bosaltmanin /api/ps'te gorulmesi icin uyari esigi (sn). Asilirsa uyari yazilir ve
+# bosaltma istegi yinelenir; yeni model eskisi cikmadan YUKLENMEZ.
 MODEL_UNLOAD_TIMEOUT = float(os.getenv("MODEL_UNLOAD_TIMEOUT", "30"))
+# Eski modelin bellekten cikmasi icin azami bekleme (sn). Asilirsa yeni model talebi
+# hata ile reddedilir (ust uste yukleme yerine).
+MODEL_UNLOAD_MAX_WAIT = float(os.getenv("MODEL_UNLOAD_MAX_WAIT", "300"))
 # API baglantisi (/v1, Ollama proxy, MCP relay): GPU kapisindan gecer (yerel Ollama);
 # keep_alive bu tavani asamaz — is bitince model en gec bu sure icinde bosalir.
 API_KEEP_ALIVE = os.getenv("API_KEEP_ALIVE", "2m")
@@ -384,3 +388,22 @@ IMAGE_UPLOAD_MAX_BYTES = int(os.getenv("IMAGE_UPLOAD_MAX_BYTES", str(20 * 1024 *
 IMAGE_UPLOAD_MAX_PIXELS = int(os.getenv("IMAGE_UPLOAD_MAX_PIXELS", str(25_000_000)))
 IMAGE_UPLOAD_TTL_HOURS = int(os.getenv("IMAGE_UPLOAD_TTL_HOURS", "24"))
 
+
+# --- Ana makine guc yonetimi (Wake-on-LAN + bosta kapatma; services/host_power.py) ---
+# Ollama/Strata/ComfyUI ana makinede calisir. WOL_ENABLED=true iken LLM gerektiren bir istek
+# geldiginde makine kapaliysa sihirli paket gonderilir ve Ollama yanit verene kadar beklenir.
+# Makine WoL ile UYANDIRILDIYSA (zaten acik degilse), son istekten WOL_IDLE_SHUTDOWN_S sonra
+# strata_agent'a kapatma istenir; ajan WOL_SHUTDOWN_DELAY_S geri sayar (makine kullaniliyorsa
+# iptal edilebilir bildirim gosterir, kullanilmiyorsa sessizce kapatir).
+WOL_ENABLED = os.getenv("WOL_ENABLED", "false").lower() == "true"
+WOL_MAC = os.getenv("WOL_MAC", "").strip()
+# Sihirli paketin gidecegi yayin adresleri (virgulle). Docker kopru aginda yayin LAN'a cikmaz;
+# asil gonderimi host agindaki wol-relay servisi yapar (WOL_RELAY_DIR'deki istek dosyasi).
+WOL_BROADCAST = [a.strip() for a in os.getenv("WOL_BROADCAST", "255.255.255.255").split(",") if a.strip()]
+WOL_PORT = int(os.getenv("WOL_PORT", "9"))
+WOL_RELAY_DIR = Path(os.getenv("WOL_RELAY_DIR", str(DATA_DIR / "wol")))
+# Makinenin "ayakta" sayildigi adres (varsayilan: Ollama surumu).
+WOL_CHECK_URL = os.getenv("WOL_CHECK_URL", "").strip() or f"{OLLAMA_HOST.rstrip('/')}/api/version"
+WOL_WAKE_TIMEOUT_S = float(os.getenv("WOL_WAKE_TIMEOUT_S", "240"))
+WOL_IDLE_SHUTDOWN_S = float(os.getenv("WOL_IDLE_SHUTDOWN_S", "1800"))
+WOL_SHUTDOWN_DELAY_S = int(os.getenv("WOL_SHUTDOWN_DELAY_S", "180"))

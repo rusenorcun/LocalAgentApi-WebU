@@ -1133,6 +1133,30 @@ async def regenerate(
         try:
             async with queue.slot():
                 yield _sse({"type": "start"})
+                # Ana makine kapaliysa (Wake-on-LAN): "uyandiriliyor" goster, uyandir
+                from ..services import host_power
+                _wake_evs: list[dict] = []
+
+                async def _wake_emit(ev):
+                    _wake_evs.append(ev)
+
+                _wake = asyncio.ensure_future(host_power.wake_for_stream(
+                    _wake_emit, c.model or config.MODEL_NAME))
+                try:
+                    while True:
+                        done, _ = await asyncio.wait({_wake}, timeout=1.0)
+                        while _wake_evs:
+                            yield _sse(_wake_evs.pop(0))
+                        if done:
+                            break
+                finally:
+                    if not _wake.done():
+                        _wake.cancel()
+                try:
+                    _wake.result()
+                except host_power.HostAsleep as e:
+                    yield _sse({"type": "error", "message": str(e)})
+                    return
                 done_event = None
                 partial_text: list[str] = []
                 partial_thinking: list[str] = []

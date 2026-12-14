@@ -261,10 +261,13 @@ async def test_joiners_wait_for_the_leaders_eviction_to_finish(monkeypatch, gate
 
 async def test_leader_cancelled_during_eviction_releases_and_joiners_proceed(monkeypatch):
     started = asyncio.Event()
+    calls = []
 
     async def hanging_evict(client, model, keep):
-        started.set()
-        await asyncio.Event().wait()
+        calls.append(model)
+        if len(calls) == 1:               # yalniz liderin bosaltmasi takilir
+            started.set()
+            await asyncio.Event().wait()
 
     monkeypatch.setattr(g, "_evict_other_big", hanging_evict)
     order = []
@@ -277,6 +280,7 @@ async def test_leader_cancelled_during_eviction_releases_and_joiners_proceed(mon
     await asyncio.gather(leader, return_exceptions=True)
     await settle()
     assert order == ["start:joiner"]                                  # lider iptal: joiner devam eder
+    assert calls == ["big-a:latest", "big-a:latest"]                  # yarim kalan bosaltmayi joiner tamamlar
     assert len(g.stats()["active"]) == 1
     ev.set()
     await joiner

@@ -88,3 +88,20 @@ services:
       - ${COMFY_HOST_DIR:-./data/.comfy-unmounted}/output/localagent:/comfy-output/localagent
       - ${COMFY_HOST_DIR:-./data/.comfy-unmounted}/input/localagent:/comfy-input/localagent
 
+  # Wake-on-LAN aktaricisi: uygulama kopru aginda oldugu icin yayin paketi LAN'a cikmaz.
+  # Bu servis host aginda calisir, data/wol/uyandir.json istegini gorunce ana makineye
+  # sihirli paket yollar. Port acmaz. Yalniz WOL_ENABLED=true iken uygulama istek yazar.
+  wol-relay:
+    image: python:3.12-alpine
+    container_name: localagent-wol-relay
+    restart: unless-stopped
+    network_mode: host
+    command: ["python", "-u", "/app/wol_relay.py"]
+    environment:
+      - WOL_RELAY_DIR=/data/wol
+      - WOL_BROADCAST=${WOL_BROADCAST:-255.255.255.255}
+      - WOL_MAC=${WOL_MAC:-}
+    volumes:
+      - ./scripts/wol_relay.py:/app/wol_relay.py:ro
+      - ./data/wol:/data/wol
+

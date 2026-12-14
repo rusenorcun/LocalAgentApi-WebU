@@ -91,6 +91,7 @@
     "rawMarkdown": "Raw Markdown",
     "renderedMarkdown": "Rendered View",
     "queuePosition": "{{count}} requests ahead",
+    "hostWaking": "Waking up the host machine, please wait...",
     "tokenBudget": "{{used}}/{{max}} tokens",
     "tokenWarning": "Approaching token limit. Consider opening a new chat.",
     "tokenFull": "Token limit reached. Open a new chat.",

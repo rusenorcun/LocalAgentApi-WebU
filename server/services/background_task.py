@@ -205,6 +205,15 @@ async def run_generation(
         # ── Üretim ───────────────────────────────────────────────────────────
         await event_q.put({"type": "start"})
 
+        # Ana makine kapaliysa (Wake-on-LAN): arayuze "uyandiriliyor" de, uyandir
+        from . import host_power
+        try:
+            await host_power.wake_for_stream(event_q.put, model_to_use)
+        except host_power.HostAsleep as e:
+            _error_in_slot = True
+            await event_q.put({"type": "error", "message": str(e)})
+            return
+
         # Bağımsız DB oturumu — request scope'lu değil
         async with async_session_maker() as db:
             # Chat'i taze yükle

@@ -40,6 +40,7 @@ interface StreamState {
   content: string
   thinking?: string
   queued?: number
+  waking?: boolean
   thinkStart?: number
   thinkMs?: number
   streamStart?: number
@@ -754,10 +755,12 @@ export default function MessageList({
         setActivity([])
       } else if (ev.type === 'thinking_delta') {
         setStatusMsg(null)
+        setStream((s) => (s.waking ? { ...s, waking: false } : s))
         pend.thinking += ev.text
         schedule()
       } else if (ev.type === 'delta') {
         setStatusMsg(null)
+        setStream((s) => (s.waking ? { ...s, waking: false } : s))
         pend.content += ev.text
         schedule()
       } else if (ev.type === 'done') {
@@ -778,6 +781,9 @@ export default function MessageList({
         refetch()
       } else if (ev.type === 'queue') {
         setStream((s) => ({ ...s, queued: ev.position }))
+      } else if (ev.type === 'wake') {
+        // Ana makine Wake-on-LAN ile uyandiriliyor / hazir
+        setStream((s) => ({ ...s, waking: ev.state === 'waking' }))
       }
     }
     window.addEventListener('chat-stream', handler)
@@ -790,7 +796,7 @@ export default function MessageList({
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const prev = { textLen: 0, thinkLen: 0, toolsEmitted: 0, started: false }
+    const prev = { textLen: 0, thinkLen: 0, toolsEmitted: 0, started: false, waking: false }
 
     const emit = (detail: Record<string, unknown>) =>
       window.dispatchEvent(new CustomEvent('chat-stream', {
@@ -821,10 +827,15 @@ export default function MessageList({
           return
         }
 
-        const hasAny = !!((s.text?.length) || (s.thinking?.length) || s.tools?.length)
+        const hasAny = !!((s.text?.length) || (s.thinking?.length) || s.tools?.length || s.waking)
         if (!prev.started && hasAny) {
           prev.started = true
           emit({ type: 'start' })
+        }
+
+        if (!!s.waking !== prev.waking) {
+          prev.waking = !!s.waking
+          emit({ type: 'wake', state: s.waking ? 'waking' : 'ready' })
         }
 
         if (s.status?.message) {
@@ -987,7 +998,9 @@ export default function MessageList({
         {stream.streaming && stream.content === '' && !stream.thinking && activity.length === 0 && (
           <StatusMessage
             type="thinking"
-            message={stream.queued ? t('chat.queuePosition', { count: stream.queued }) : t('chat.thinking')}
+            message={stream.waking
+              ? t('chat.hostWaking')
+              : stream.queued ? t('chat.queuePosition', { count: stream.queued }) : t('chat.thinking')}
           />
         )}
 

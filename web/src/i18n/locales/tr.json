@@ -91,6 +91,7 @@
     "rawMarkdown": "Ham Markdown",
     "renderedMarkdown": "Biçimlendirilmiş Görünüm",
     "queuePosition": "Önünde {{count}} istek var",
+    "hostWaking": "Ana makine uyandırılıyor, lütfen bekleyin...",
     "tokenBudget": "{{used}}/{{max}} token",
     "tokenWarning": "Token limitine yaklaşıldı. Yeni sohbet açmayı düşünün.",
     "tokenFull": "Token limiti doldu. Yeni sohbet açın.",
