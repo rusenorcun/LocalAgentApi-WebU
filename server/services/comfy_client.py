@@ -46,6 +46,41 @@ def _error_from_status(status: dict) -> ComfyError:
 UPLOAD_SUBFOLDER = "localagent"
 
 
+_discard_tasks: set[asyncio.Task] = set()
+
+
+def _remote_discard(kind: str, subfolder: str, filename: str | None) -> None:
+    """ComfyUI baska makinedeyse kopyayi oradaki ajana sildir (scripts/strata_agent.py /comfy/discard).
+
+    Ajan token'i yoksa (ComfyUI ayni makinede) atlanir. Arka planda calisir; hata isi bozmaz.
+    """
+    if not filename or subfolder != UPLOAD_SUBFOLDER or not config.COMFY_DISCARD_VIA_AGENT:
+        return
+    try:
+        token = config.STRATA_TOKEN_FILE.read_text(encoding="utf-8").strip()
+        loop = asyncio.get_running_loop()
+    except (OSError, RuntimeError):
+        return
+    if not token:
+        return
+
+    async def run() -> None:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0)) as c:
+                r = await c.post(f"{config.STRATA_AGENT_URL}/comfy/discard",
+                                 headers={"X-Strata-Token": token},
+                                 json={"kind": kind, "name": f"{subfolder}/{filename}"})
+            if r.status_code != 200:
+                log.warning("ComfyUI kopyasi ajanda silinemedi (%s %s): HTTP %s %s",
+                            kind, filename, r.status_code, r.text[:200])
+        except httpx.HTTPError as e:
+            log.warning("ComfyUI kopyasi ajanda silinemedi (%s %s): %s", kind, filename, e)
+
+    t = loop.create_task(run())
+    _discard_tasks.add(t)
+    t.add_done_callback(_discard_tasks.discard)
+
+
 def _safe_unlink(root: str, subfolder: str, filename: str | None, retries: int = 3) -> None:
     """root/localagent altindaki dosyayi siler; disariya isaret eden yollar yok sayilir.
 
@@ -226,11 +261,13 @@ class ComfyClient:
         if ref.get("type", "output") != "output":
             return
         _safe_unlink(config.COMFY_OUTPUT_DIR, ref.get("subfolder") or "", ref.get("filename"))
+        _remote_discard("output", ref.get("subfolder") or "", ref.get("filename"))
 
     def discard_input(self, name: str) -> None:
         """upload_image ile yuklenen kaynagi COMFY_INPUT_DIR/localagent'tan sil."""
         sub, _, fname = name.rpartition("/")
         _safe_unlink(config.COMFY_INPUT_DIR, sub, fname)
+        _remote_discard("input", sub, fname)
 
     async def interrupt(self) -> None:
         try:

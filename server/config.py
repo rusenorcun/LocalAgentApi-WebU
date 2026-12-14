@@ -355,7 +355,8 @@ RAG_RERANK_CANDIDATES = int(os.getenv("RAG_RERANK_CANDIDATES", "16"))
 # Kimlik dogrulamasi YOK: yalniz loopback/Docker agi. Caddy'ye ASLA acma.
 COMFY_HOST = os.getenv("COMFY_HOST", "http://127.0.0.1:8188")
 # Prompt ureticisi: icerik politikasini (prompt_crafter) uygulayan standart model.
-IMAGE_PROMPT_MODEL = os.getenv("IMAGE_PROMPT_MODEL", "qwen4:latest")
+# Ollama'da yuklu olmali; yoksa zenginlestirme sessizce ham prompt'a duser.
+IMAGE_PROMPT_MODEL = os.getenv("IMAGE_PROMPT_MODEL", "").strip() or SUMMARY_MODEL
 IMAGES_DIR = DATA_DIR / "images"
 IMAGE_GEN_ENABLED = os.getenv("IMAGE_GEN_ENABLED", "true").lower() == "true"
 # Dis API (images_api): API anahtari basina ayni anda aktif (kuyrukta+calisan) is siniri.
@@ -387,6 +388,9 @@ COMFY_INPUT_DIR = os.getenv("COMFY_INPUT_DIR", "").strip() or (
 IMAGE_UPLOAD_MAX_BYTES = int(os.getenv("IMAGE_UPLOAD_MAX_BYTES", str(20 * 1024 * 1024)))
 IMAGE_UPLOAD_MAX_PIXELS = int(os.getenv("IMAGE_UPLOAD_MAX_PIXELS", str(25_000_000)))
 IMAGE_UPLOAD_TTL_HOURS = int(os.getenv("IMAGE_UPLOAD_TTL_HOURS", "24"))
+# ComfyUI baska makinedeyse (COMFY_HOST) urettigi/yuklenen kopyalari oradaki Strata ajanina
+# sildir (/comfy/discard). Ajan token'i (STRATA_TOKEN_FILE) yoksa zaten atlanir.
+COMFY_DISCARD_VIA_AGENT = os.getenv("COMFY_DISCARD_VIA_AGENT", "true").lower() == "true"
 
 
 # --- Ana makine guc yonetimi (Wake-on-LAN + bosta kapatma; services/host_power.py) ---

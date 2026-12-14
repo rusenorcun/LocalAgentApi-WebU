@@ -37,7 +37,7 @@ export default function ImageJobCard({
   onDone?: (job: ImageJob) => void
   onDismiss?: () => void
 }) {
-  const { data: job, isError } = useQuery({
+  const { data: job, isError, error } = useQuery({
     queryKey: ['image-job', jobId],
     queryFn: () => getJob(jobId),
     retry: false,
@@ -77,6 +77,15 @@ export default function ImageJobCard({
     }
   }
 
+  // 404: gorsel silinmis. Onbellekteki eski veri yerine bunu goster.
+  if ((error as { response?: { status?: number } } | null)?.response?.status === 404) {
+    return (
+      <div className={`${box} flex items-start justify-between gap-2 p-3`} style={style}>
+        <span>Bu görsel silindi.</span>
+        {dismissBtn}
+      </div>
+    )
+  }
   if (!job && isError) {
     return (
       <div className={`${box} flex items-start justify-between gap-2 p-3`} style={style}>

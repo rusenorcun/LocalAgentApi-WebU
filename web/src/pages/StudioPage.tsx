@@ -332,10 +332,12 @@ export default function StudioPage() {
   })
   const remove = useMutation({
     mutationFn: (id: string) => deleteImage(id),
-    onSuccess: () => {
+    onSuccess: (_r, id) => {
       setSelected(null)
       toast('Görsel silindi', 'info')
       qc.invalidateQueries({ queryKey: ['images'] })
+      // Sohbetteki kart onbellekten eski gorseli gostermesin.
+      qc.removeQueries({ queryKey: ['image-job', id] })
     },
     onError: (err: any) => {
       toast(err?.response?.data?.detail || 'Görsel silinemedi', 'error')

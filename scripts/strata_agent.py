@@ -21,6 +21,10 @@ Guc yonetimi (sunucudaki services/host_power.py; WoL ile acilan makineyi bosta k
   POST /power/cancel {"reason": R}    -> geri sayimi iptal eder (R="user": kullanici iptal etti)
   POST /power/session {...}           -> oturumdaki guc_bildirim.ps1'in nabzi (bosta sure, kilit)
 
+ComfyUI kopyalari (sunucudaki comfy_client.discard_*; gorseller yalniz sunucuda saklanir):
+  POST /comfy/discard {"kind": "output"|"input", "name": "localagent/x.png"}
+                                       -> ComfyUI/<kind>/localagent altindaki dosyayi siler.
+
 Guvenlik: yalniz 127.0.0.1'de dinler (Docker Desktop host.docker.internal'i host
 loopback'ine yonlendirir) ve her istekte X-Strata-Token basligi ister. Token
 data/.strata_agent_token dosyasindadir; ilk calismada uretilir ve container ayni
@@ -339,6 +343,35 @@ def power_cancel(reason) -> dict:
     return {"ok": True, "state": "cancelled", "reason": reason}
 
 
+# ── ComfyUI kopyalari ─────────────────────────────────────────────────────────
+COMFY_DIR = Path(os.getenv("COMFY_DIR", r"C:\AI\ComfyUI_windows_portable\ComfyUI"))
+_COMFY_SUB = "localagent"
+
+
+def comfy_discard(body: dict) -> tuple[int, dict]:
+    """Yalniz ComfyUI/<output|input>/localagent/<dosya> silinir; disariya isaret eden yol reddedilir."""
+    kind, name = body.get("kind"), body.get("name")
+    if kind not in ("output", "input") or not isinstance(name, str) or not 0 < len(name) <= 200:
+        return 400, {"ok": False, "error": "gecersiz istek"}
+    try:
+        base = (COMFY_DIR / kind).resolve()
+        target = (base / name).resolve()
+    except (OSError, ValueError):
+        return 400, {"ok": False, "error": "gecersiz yol"}
+    if target.parent != base / _COMFY_SUB:
+        return 400, {"ok": False, "error": "izin verilmeyen yol"}
+    for _ in range(10):      # ComfyUI dosyayi kisa sure acik tutabilir (WinError 32)
+        try:
+            target.unlink(missing_ok=True)
+            return 200, {"ok": True}
+        except PermissionError:
+            time.sleep(0.3)
+        except OSError as e:
+            return 500, {"ok": False, "error": str(e)[:200]}
+    _log(f"comfy: silinemedi {target}")
+    return 409, {"ok": False, "error": "dosya kullanimda"}
+
+
 def power_session(body: dict) -> dict:
     try:
         idle = float(body.get("idle_s"))
@@ -411,6 +444,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, power_cancel(body.get("reason")))
         if path == "/power/session":
             return self._send(200, power_session(body))
+        if path == "/comfy/discard":
+            return self._send(*comfy_discard(body))
         if path not in ("/start", "/stop"):
             return self._send(404, {"ok": False, "error": "bulunamadi"})
         profile = self._profile(body.get("profile"))
