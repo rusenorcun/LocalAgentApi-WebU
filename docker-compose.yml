@@ -45,7 +45,7 @@ services:
       - OLLAMA_HOST=${OLLAMA_HOST:-http://host.docker.internal:11434}
       # ComfyUI ana makinede (scripts/start_comfyui.bat, 127.0.0.1:8188):
       - COMFY_HOST=${COMFY_HOST:-http://host.docker.internal:8188}
-      - IMAGE_PROMPT_MODEL=${IMAGE_PROMPT_MODEL:-qwen4:latest}
+      - IMAGE_PROMPT_MODEL=${IMAGE_PROMPT_MODEL:-}
       - COMFY_MODELS_DIR=/comfy-models
       # ComfyUI'nin output/input klasorlerindeki localagent alt klasorleri (asagidaki
       # volumes): uretilen kopyalar ve duzenleme kaynaklari is bitince buradan silinir.
