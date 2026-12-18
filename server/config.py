@@ -91,9 +91,6 @@ _DEFAULT_STRATA_MODELS = {
     "strata/qwen4-sansursuz": {"profile": "launch-qwen4-sansursuz", "port": 8083,
                                "title": "Qwen 4 Sansürsüz (Strata)",
                                "desc": "Strata motorunda Qwen4-35B-A3B abliterated: 128K bağlam, araç çağırma ve düşünme."},
-    "strata/qwen3.8-flash-next": {"profile": "launch-qwen3-8", "port": 8084,
-                                  "title": "Qwen 3.8 Flash Next (Strata)",
-                                  "desc": "Strata motorunda Qwen3.8-Flash-Next (IQ3_S): 128K bağlam, araç çağırma ve düşünme."},
 }
 try:
     STRATA_MODELS = json.loads(os.getenv("STRATA_MODELS_JSON", "")) or _DEFAULT_STRATA_MODELS

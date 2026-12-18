@@ -283,3 +283,19 @@ async def test_state_parsing(monkeypatch):
     assert await strata.state("strata/qwen4") == "unloaded"
     bodies["b"] = {"data": []}
     assert await strata.state("strata/qwen4") == "unloaded"
+
+
+async def test_ensure_catalog_drops_removed_strata_models():
+    """config'ten cikarilan "strata/" modeli katalogdan silinir; Ollama satirlarina dokunulmaz."""
+    from sqlalchemy import select
+    from server import database as db
+    async with db.async_session_maker() as s:
+        for n in ("strata/eski-model", "gemma4:12b"):
+            s.add(db.ModelCatalog(ollama_name=n, name_i18n_json="{}", desc_i18n_json="{}",
+                                  strengths_json="[]"))
+        await s.commit()
+    await db._ensure_strata_catalog()
+    async with db.async_session_maker() as s:
+        names = set((await s.execute(select(db.ModelCatalog.ollama_name))).scalars())
+    assert "strata/eski-model" not in names and "gemma4:12b" in names
+    assert set(config.STRATA_MODELS) <= names

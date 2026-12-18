@@ -602,15 +602,20 @@ async def _seed_model_catalog() -> None:
 
 async def _ensure_strata_catalog() -> None:
     """config.STRATA_MODELS'teki Strata modellerini katalogda yoksa ekler (tools destekli,
-    gorselsiz). Mevcut satira dokunmaz: admin adini/aktifligini panelden degistirebilir."""
+    gorselsiz). Mevcut satira dokunmaz: admin adini/aktifligini panelden degistirebilir.
+    config'ten cikarilmis "strata/" satirlari silinir (secicide gorunup hata vermesin)."""
     if not config.STRATA_ENABLED:
         return
-    from sqlalchemy import select
+    from sqlalchemy import delete, select
     async with async_session_maker() as session:
+        stale = await session.execute(delete(ModelCatalog).where(
+            ModelCatalog.ollama_name.like("strata/%"),
+            ModelCatalog.ollama_name.not_in(list(config.STRATA_MODELS)),
+        ))
         existing = set((await session.execute(
             select(ModelCatalog.ollama_name).where(ModelCatalog.ollama_name.in_(list(config.STRATA_MODELS)))
         )).scalars().all())
-        added = False
+        added = bool(stale.rowcount)
         for name, spec in config.STRATA_MODELS.items():
             if name in existing:
                 continue

@@ -1,0 +1,26 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261213143651
+Username: ORCUND\rusenorcun
+RunAs User: ORCUND\rusenorcun
+Configuration Name: 
+Machine: ORCUND (Microsoft Windows NT 10.0.26300.0)
+Host Application: C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\rusenorcun\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\scratch-workspaces\e5438706-9e82-4226-973e-c1facf6416a0\6fab240d-fc3a-4feb-ba2b-bc48938987b0\scratch-2026-12-13-a053cc\strata-guvenlik-duvari.ps1
+Process ID: 3548
+PSVersion: 5.1.26100.10248
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.10248
+BuildVersion: 10.0.26100.10248
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+KURAL: rorcun-llm engelle IPv4 (digerleri) | Block | port 8082,8083 | uzak 0.0.0.0-192.168.1.49,192.168.1.51-255.255.255.255
+KURAL: rorcun-llm engelle IPv6 (hepsi) | Block | port 8082,8083 | uzak ::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+KURAL: rorcun-llm izin (192.168.1.50) | Allow | port 8082,8083 | uzak 192.168.1.50
+TAMAM
+**********************
+Windows PowerShell transcript end
+End time: 20261213143653
+**********************
