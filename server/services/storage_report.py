@@ -1,4 +1,4 @@
-"""Admin 'Modeller & Depolama' sayfasi icin salt-okunur disk/model raporu (silme/indirme YOK)."""
+"""Modeller > Disk sekmesi icin salt-okunur disk/model raporu (silme/indirme YOK)."""
 import asyncio
 import json
 import logging
@@ -15,7 +15,12 @@ log = logging.getLogger(__name__)
 
 _GB = 1024 ** 3
 _MANIFEST = config.BASE_DIR / "scripts" / "comfy_models.json"
-_API_FOLDERS = ("diffusion_models", "text_encoders", "vae", "loras", "latent_upscale_models")
+# ComfyUI listesi -> dosyanin diskteki klasoru (.gguf modelleri ayri bir listede gelir).
+_API_FOLDERS = {
+    "diffusion_models": "diffusion_models", "unet_gguf": "diffusion_models", "text_encoders": "text_encoders",
+    "vae": "vae", "loras": "loras", "latent_upscale_models": "latent_upscale_models",
+    "upscale_models": "upscale_models", "ultralytics": "ultralytics",
+}
 # ComfyUI'nin kendi (model olmayan) dosyalari: "kullanilmiyor" diye gosterilip silinmeye itmesin.
 _IGNORED_FOLDERS = {"configs", "vae_approx"}
 _NON_MODEL_EXT = {".yaml", ".yml", ".json", ".txt", ".md", ".py", ".log"}
@@ -99,7 +104,9 @@ def build_report(*, comfy_dir: Path | None, comfy_names: dict[str, list[str]] | 
         seen.add(key)
         rows.append({**f, "used_by": exp.get(key, []), "present": True})
     rows.sort(key=lambda r: (-(r["size"] or 0), r["folder"], r["name"]))   # en buyukler ustte
-    missing = ([{"name": k, "needed_by": v} for k, v in sorted(exp.items()) if k not in seen]
+    # API kaynaginda yalniz listesi alinabilen klasorler yargilanir; bilinmeyen "eksik" sayilmaz.
+    missing = ([{"name": k, "needed_by": v} for k, v in sorted(exp.items())
+                if k not in seen and (source == "mount" or k.split("/")[0] in comfy_names)]
                if source != "none" else [])
     loaded = {m.get("name") or m.get("model") for m in ollama_ps}
     ollama = [{"name": m.get("name") or m.get("model"), "size": int(m.get("size") or 0),
@@ -156,11 +163,13 @@ async def _fetch_comfy_names() -> dict[str, list[str]] | None:
     if not await comfy.health():
         return None
     out: dict[str, list[str]] = {}
-    for folder in _API_FOLDERS:
+    for listing, folder in _API_FOLDERS.items():
         try:
-            out[folder] = await comfy.list_models(folder)
+            names = await comfy.list_models(listing)
         except (ComfyError, ValueError, TypeError):
-            out[folder] = []
+            continue
+        known = out.setdefault(folder, [])
+        known += [n for n in (x.replace("\\", "/") for x in names) if n not in known]
     return out
 
 

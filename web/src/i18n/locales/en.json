@@ -1,7 +1,5 @@
 {
   "app": {
-    "title": "LocalAgent",
-    "loading": "Loading...",
     "appName": "LocalAgent"
   },
   "common": {
@@ -13,36 +11,40 @@
     "search": "Search",
     "loading": "Loading...",
     "error": "Error",
-    "success": "Success"
+    "success": "Success",
+    "advanced": "Advanced"
   },
   "nav": {
-    "overview": "Overview",
-    "system": "System Monitor",
     "chat": "Chat",
     "studio": "Studio",
     "translate": "Translate",
+    "general": "General",
+    "persona": "Persona",
+    "account": "Account",
+    "api": "API access",
+    "mcp": "MCP server",
     "models": "Models",
-    "storage": "Models & Storage",
-    "mcp": "MCP Server",
-    "apikeys": "API Connections",
-    "logs": "Logs",
     "users": "Users",
-    "docs": "Documentation",
+    "server": "Server settings",
+    "system": "System status",
+    "logs": "Activity log",
     "settings": "Settings",
-    "groupWorkspace": "WORKSPACE",
-    "groupConnect": "CONNECT & API",
-    "groupAdmin": "ADMIN",
-    "collapseNav": "Collapse navigation",
-    "expandNav": "Expand navigation",
-    "sessionActive": "Session active",
-    "commandsShortcut": "Commands"
+    "docs": "Documentation",
+    "shortcuts": "Keyboard shortcuts",
+    "menu": "Menu",
+    "openMenu": "Open menu",
+    "back": "Back",
+    "collapse": "Collapse sidebar",
+    "expand": "Expand sidebar",
+    "accountMenu": "Account menu",
+    "admin": "Admin",
+    "noAccess": "You don't have access to this page."
   },
   "auth": {
     "login": "Sign In",
     "register": "Sign Up",
     "username": "Username",
     "password": "Password",
-    "confirmPassword": "Confirm Password",
     "loginTitle": "Welcome back",
     "registerTitle": "Create an account",
     "switchToRegister": "No account? For sign up, contact your server owner",
@@ -50,89 +52,64 @@
     "loggingIn": "Signing in...",
     "registering": "Creating account...",
     "logout": "Sign Out",
-    "passwordStrength": "Password strength",
-    "weakPassword": "Weak",
-    "fairPassword": "Fair",
-    "strongPassword": "Strong",
-    "veryStrongPassword": "Very strong",
-    "errors": {
-      "invalidUsername": "Invalid username (3-32, letters/numbers/._-)",
-      "passwordTooShort": "Password must be at least 8 characters",
-      "passwordMismatch": "Passwords don't match"
-    },
     "subtitleLogin": "Sign in to your LocalAgent panel",
     "subtitleRegister": "Create your LocalAgent account"
   },
   "chat": {
-    "newChat": "New Chat",
+    "newChat": "New chat",
     "search": "Search chats...",
     "noChats": "No chats yet",
-    "today": "Today",
-    "yesterday": "Yesterday",
-    "thisWeek": "This Week",
-    "older": "Older",
     "pinChat": "Pin",
     "unpinChat": "Unpin",
     "renameChat": "Rename",
     "deleteChat": "Delete Chat",
     "chatDeleted": "Chat deleted",
-    "undo": "Undo",
     "thinking": "Thinking...",
     "thinkingLive": "Thinking… {{s}}s",
     "thinkingProcess": "Thought process",
     "thinkingDuration": "Thought for {{s}}s",
     "activityTitle": "What's happening",
-    "generating": "Generating response...",
     "stop": "Stop",
     "regenerate": "Regenerate",
     "edit": "Edit",
     "copy": "Copy",
     "copied": "Copied!",
     "rawMarkdown": "Raw Markdown",
-    "renderedMarkdown": "Rendered View",
     "queuePosition": "{{count}} requests ahead",
     "hostWaking": "Waking up the host machine, please wait...",
-    "tokenBudget": "{{used}}/{{max}} tokens",
-    "tokenWarning": "Approaching token limit. Consider opening a new chat.",
-    "tokenFull": "Token limit reached. Open a new chat.",
     "composer": {
       "placeholder": "Write a message…",
       "send": "Send",
-      "attach": "Attach file",
-      "attachFile": "Attach File",
+      "attachFile": "Attach file",
       "dropFile": "Drop file here",
-      "saveDraft": "Draft saved",
       "fileTooBig": "File too large (max {{max}}MB)",
-      "uploading": "Uploading..."
+      "placeholderBusy": "Replying; you can draft your next message…",
+      "add": "Add",
+      "voice": "Dictate",
+      "stopVoice": "Stop listening",
+      "listening": "Listening",
+      "webOff": "Turn off web search"
     },
     "source": "Source",
     "sources": "Sources",
-    "model": "Model",
-    "changeModel": "Change model",
     "compact": "Compact",
     "compacting": "Compacting...",
-    "compactHint": "Folds older messages into a running summary to shrink the context window",
     "quickSettings": {
-      "title": "Quick Settings",
+      "title": "Chat settings",
       "shortTitle": "Settings",
-      "chatModel": "Chat Model",
-      "visionModel": "Vision Model",
-      "genParams": "Generation Parameters",
-      "reset": "Reset",
       "resetTitle": "Reset to defaults",
       "numCtx": "Context window",
       "numPredict": "Response length",
       "temperature": "Creativity",
       "topP": "Diversity",
       "vramWarn": "High values slow down / may cause VRAM issues",
-      "persona": "Persona / System Prompt",
-      "personaPlaceholder": "The model's role/rules for this chat (e.g. 'Act as a senior Python mentor')…"
+      "persona": "Instructions for this chat",
+      "personaPlaceholder": "The model's role/rules for this chat (e.g. 'Act as a senior Python mentor')…",
+      "presets": "Ready-made instructions"
     },
     "tokenInfo": {
       "used": "used",
-      "contextWindow": "Context window",
-      "vramWarn": "High values may slow response / cause VRAM issues",
-      "settingsHint": "Open the Tools panel in the top right for more parameters"
+      "contextWindow": "Context window"
     },
     "status": {
       "summarized": "History summarized",
@@ -146,20 +123,19 @@
     },
     "webSearch": "Web search",
     "sidebar": {
-      "extractSummary": "Extract Summary",
+      "extractSummary": "Summarize",
       "select": "Select",
-      "moveToProject": "Move to Project",
+      "moveToProject": "Move to project",
       "selected": "{{count}} selected",
       "summarizeAll": "Summarize All",
       "multiSelect": "Multi-Select / Summarize",
-      "member": "Member"
+      "more": "Actions",
+      "movedToProject": "Chat moved to project",
+      "summaryReady": "Summary ready: Chat panel › Knowledge"
     },
     "welcome": {
       "title": "How can I help you?",
-      "subtitle": "Start a new chat.",
       "createFailed": "Failed to create chat",
-      "summaryCount": "Summary count",
-      "badge": "Local · Private · On your hardware",
       "prompts": {
         "code": "Code Review",
         "codeText": "Review this code for performance and readability and suggest improvements.",
@@ -169,17 +145,18 @@
         "debugText": "Help me find the root cause of this error and fix it.",
         "summarize": "Summarize Document",
         "summarizeText": "Summarize the attached document into key bullet points."
-      }
+      },
+      "emptyChat": "Open an empty chat"
     },
     "attachment": {
       "images": "image(s)",
       "chars": "chars of text",
-      "longDocWarn": "Document contains many images. Processing may take a while. Contact the server owner if you encounter an error."
+      "longDocWarn": "This document has many images; processing may take a while.",
+      "remove": "Remove attachment"
     },
     "modelSelector": {
       "visionBadge": "Vision-capable model"
     },
-    "deleted": "Chat deleted",
     "noResults": "No results",
     "groups": {
       "pinned": "Pinned",
@@ -189,71 +166,32 @@
       "older": "Older"
     },
     "summaries": {
-      "title": "Summaries",
-      "transferTo": "Transfer to chat",
-      "delete": "Delete",
-      "noChats": "No chats",
-      "sources": "sources"
+      "title": "Summaries"
     },
-    "knowledgeBase": "Knowledge Base",
-    "knowledgeBaseShort": "KB",
+    "knowledgeBaseShort": "Knowledge",
     "promptsShort": "Prompts",
-    "bookmarksShort": "Bookmarks"
+    "bookmarksShort": "Bookmarks",
+    "deleteConfirm": "Permanently delete \"{{title}}\"?",
+    "actions": "More actions",
+    "tools": "Chat panel",
+    "searchInChat": "Search in this chat",
+    "previousMatch": "Previous match",
+    "nextMatch": "Next match",
+    "downloadMarkdown": "Download Markdown",
+    "downloadJson": "Download JSON",
+    "compactHistory": "Summarize older messages",
+    "saveAsPrompt": "Save as prompt",
+    "fork": "Start a new chat from here",
+    "speak": "Read aloud",
+    "stopSpeaking": "Stop reading"
   },
   "model": {
-    "selector": "Select model",
-    "default": "Set as default",
-    "speed": "Speed",
-    "strengths": "Strengths",
-    "reasoning": "Reasoning",
-    "code": "Code",
-    "longContext": "Long Context",
-    "general": "General",
-    "math": "Math",
-    "vision": "Vision"
-  },
-  "admin": {
-    "title": "Admin Panel",
-    "users": "Users",
-    "models": "Models",
-    "stats": "Statistics",
-    "audit": "Audit Log",
-    "settings": "Settings",
-    "system": "System",
-    "userActions": {
-      "lock": "Lock",
-      "unlock": "Unlock",
-      "makeAdmin": "Make Admin",
-      "removeAdmin": "Remove Admin",
-      "delete": "Delete",
-      "revokeSessions": "Revoke Sessions"
-    },
-    "totalUsers": "Total Users",
-    "totalChats": "Total Chats",
-    "totalMessages": "Total Messages",
-    "activeUsers": "Active Users",
-    "messages24h": "Messages (24h)",
-    "messages7d": "Messages (7d)"
-  },
-  "commands": {
-    "placeholder": "Search commands or chats...",
-    "newChat": "New Chat",
-    "searchChats": "Search Chats",
-    "changeModel": "Change Model",
-    "toggleTheme": "Toggle Theme",
-    "openAdmin": "Admin Panel",
-    "logout": "Sign Out"
+    "selector": "Select model"
   },
   "theme": {
     "light": "Light",
     "dark": "Dark",
-    "system": "System",
-    "choose": "Choose Theme"
-  },
-  "lang": {
-    "tr": "Turkish",
-    "en": "English",
-    "choose": "Choose Language"
+    "system": "System"
   },
   "onboarding": {
     "welcome": "Welcome!",
@@ -269,65 +207,89 @@
     "unknown": "An unknown error occurred."
   },
   "palette": {
-    "placeholder": "Search chats, change model…",
-    "newChat": "New Chat",
-    "lightMode": "Light Mode",
-    "darkMode": "Dark Mode",
-    "noResults": "No results found"
+    "placeholder": "Search chats, pages or prompts…",
+    "newChat": "New chat",
+    "lightMode": "Light theme",
+    "darkMode": "Dark theme",
+    "noResults": "No results found",
+    "groups": {
+      "action": "Actions",
+      "nav": "Pages",
+      "chat": "Chats",
+      "project": "Projects",
+      "prompt": "Prompts",
+      "bookmark": "Bookmarks",
+      "search": "In messages"
+    }
   },
   "settings": {
     "theme": "Theme",
     "language": "Language",
-    "changePassword": "Change Password",
+    "changePassword": "Change password",
     "currentPassword": "Current password",
     "newPassword": "New password",
     "confirmPassword": "Confirm password",
-    "passwordChanged": "Password changed successfully!",
+    "passwordChanged": "Password changed",
     "passwordMismatch": "Passwords don't match",
     "passwordTooShort": "Password must be at least 8 characters",
     "save": "Save",
     "light": "Light",
     "dark": "Dark",
     "system": "System",
-    "title": "Personalization",
-    "back": "Back",
-    "persona": "Persona (all chats)",
-    "personaHint": "Personal instruction/character applied to all chats. Per-chat persona is added on top.",
     "personaPlaceholder": "e.g. 'Answer briefly and technically; speak Turkish; no fluff.'",
     "saved": "Saved",
-    "personalization": "Personalization",
-    "navPersona": "Persona",
-    "navPassword": "Password",
-    "navSystem": "System",
-    "monitor": {
-      "title": "System Monitor",
-      "subtitle": "Resource usage & performance",
-      "live": "Live",
-      "cpu": "CPU",
-      "memory": "Memory",
-      "disk": "Disk",
-      "cores": "{{n}} cores",
-      "uptime": "Uptime",
-      "processes": "Processes",
-      "load": "Load",
-      "model": "Model",
-      "none": "None",
-      "status": {
-        "good": "Healthy",
-        "elevated": "Elevated",
-        "critical": "Critical"
-      },
-      "error": "Metrics unavailable",
-      "retry": "Retry",
-      "up": {
-        "day": "d",
-        "hour": "h",
-        "minute": "m",
-        "second": "s"
-      },
-      "model_name": "Model Name",
-      "vram_usage": "VRAM Usage",
-      "gpu_usage": "GPU Usage"
-    }
+    "appearance": "Appearance",
+    "width": "Content width",
+    "widthHint": "Maximum width of chats and pages",
+    "widths": {
+      "narrow": "Narrow",
+      "normal": "Normal",
+      "wide": "Wide"
+    },
+    "whenDone": "When a reply finishes",
+    "notify": "Show a notification",
+    "notifyHint": "Only while the tab is in the background",
+    "notifyDenied": "Allow notifications in your browser settings.",
+    "notifyUnsupported": "This browser doesn't support desktop notifications.",
+    "sound": "Play a sound",
+    "soundHint": "A short chime after long replies",
+    "soundTest": "Listen",
+    "showPassword": "Show passwords",
+    "myData": "My data",
+    "backup": "Download a backup",
+    "backupHint": "Chats, projects, prompts, bookmarks and summaries in one JSON file",
+    "backupAction": "Download",
+    "saveFailed": "Couldn't save"
+  },
+  "navGroup": {
+    "personal": "Personal",
+    "connect": "Connections",
+    "admin": "Administration"
+  },
+  "navDesc": {
+    "chat": "Talk to local models",
+    "studio": "Create and edit images and videos",
+    "translate": "Translate text",
+    "general": "Appearance, language and notifications",
+    "persona": "Personal instructions the model follows in every chat. Per-chat instructions are added on top.",
+    "account": "Your password and data",
+    "api": "Keys and servers for connecting other apps",
+    "mcp": "Let apps like Claude use your local models",
+    "models": "Installed models, what chat shows, and disk usage",
+    "users": "Accounts, permissions and sessions",
+    "server": "Applied as soon as you save; no restart needed",
+    "system": "Ollama resource usage and overall numbers",
+    "logs": "Sign-ins, deletions and admin actions"
+  },
+  "projects": {
+    "title": "Projects",
+    "new": "New project",
+    "namePlaceholder": "Project name",
+    "showAll": "All chats",
+    "settings": "Settings and documents",
+    "delete": "Delete project",
+    "deleteConfirm": "Delete project \"{{name}}\"? Your chats and documents are kept.",
+    "deleted": "Project deleted",
+    "none": "No project"
   }
 }

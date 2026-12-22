@@ -188,7 +188,7 @@ export default function DocsPage() {
       >
         <button
           type="button"
-          onClick={() => navigate(token ? '/panel' : '/')}
+          onClick={() => navigate(token ? '/chat' : '/')}
           className="pm-btn-ghost px-3 py-1.5 text-sm"
         >
           <ArrowLeft size={15} /> {token ? 'Panele dön' : 'Ana sayfa'}
@@ -503,9 +503,8 @@ async def yeni_arac(istem: str, baglam: str = "") -> str:
                 <H3>models</H3>
                 <Table head={['Uç', 'Açıklama']} rows={[
                   ['GET /models', 'Kullanıcıya gösterilen model listesi'],
-                  ['GET/POST /models/admin', 'Katalog listele / yeni model ekle (admin)'],
+                  ['GET/POST /models/admin', 'Bütün modelleri durumlarıyla listele / yeni model ekle (admin)'],
                   ['PATCH/DELETE /models/admin/{id}', 'Model düzenle / sil (admin)'],
-                  ['GET /models/admin/status', 'Diskte + bellekte yüklü Ollama modelleri'],
                   ['POST /models/admin/pull', "Ollama'dan model indir (SSE ilerleme)"],
                   ['POST /models/admin/uninstall', 'Diskten model sil'],
                   ['POST /models/admin/retune', 'Otomatik moddaki modellerin num_ctx/num_gpu ayarlarını temizle'],
@@ -519,9 +518,9 @@ async def yeni_arac(istem: str, baglam: str = "") -> str:
                   ['POST /admin/users/{id}/unlock', 'Brute-force kilidini aç'],
                   ['DELETE /admin/users/{id}/sessions', 'Kullanıcının oturumlarını kapat'],
                   ['DELETE /admin/users/{id}', 'Kullanıcıyı sil'],
-                  ['GET /admin/stats', 'Genel istatistikler (Genel Bakış sayfası bunu kullanır)'],
+                  ['GET /admin/stats', 'Genel istatistikler (Sistem durumu sayfası bunu kullanır)'],
                   ['GET /admin/audit', 'Audit log / olay kayıtları'],
-                  ['GET/PUT /admin/settings', 'Sistem geneli ayarlar (NUM_CTX, ALLOW_REGISTRATION, ...)'],
+                  ['GET/PUT /admin/settings', 'Sunucu ayarları: alan tanımları, değerler ve varsayılanlar'],
                 ]} />
 
                 <H3>projects, rag, summaries</H3>

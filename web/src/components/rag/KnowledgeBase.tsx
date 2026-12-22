@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Upload, Trash2, FileText, Loader2, CheckCircle, AlertCircle, ArrowRightFromLine } from 'lucide-react'
+import { Upload, Trash2, FileText, Loader2, CheckCircle, AlertCircle, ArrowRightFromLine, Download } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { listDocuments, uploadDocument, deleteDocument, injectDocument } from '../../api/rag'
 import { listSummaries, injectSummary, deleteSummary } from '../../api/summaries'
+import { downloadFile, safeFileName } from '../../lib/download'
 import { useUIStore } from '../../store/uiStore'
 import { toast } from '../ui/Feedback'
 
@@ -99,7 +100,7 @@ export default function KnowledgeBase() {
       {/* Özetler Bölümü */}
       {summaries.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <p className="pm-kicker mb-1">ÖZETLER</p>
+          <p className="side-label" style={{ paddingLeft: 0 }}>Özetler</p>
           <AnimatePresence initial={false}>
             {summaries.map(s => (
               <motion.div
@@ -131,6 +132,15 @@ export default function KnowledgeBase() {
                 )}
                 <button
                   type="button"
+                  onClick={() => downloadFile(`${safeFileName(s.title, 'ozet')}.md`, s.summary_text, 'text/markdown;charset=utf-8')}
+                  className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 p-1.5 rounded transition-opacity"
+                  style={{ color: 'var(--text-2)' }}
+                  title="Özeti indir"
+                >
+                  <Download size={13} />
+                </button>
+                <button
+                  type="button"
                   onClick={() => deleteSumMut.mutate(s.id)}
                   className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 p-1.5 rounded transition-opacity"
                   style={{ color: 'var(--error)' }}
@@ -146,7 +156,7 @@ export default function KnowledgeBase() {
 
       {/* Bilgi Tabanı Bölümü */}
       <div className="flex flex-col gap-1.5">
-        <p className="pm-kicker mb-1">BİLGİ TABANI</p>
+        <p className="side-label" style={{ paddingLeft: 0 }}>Belgeler</p>
 
         {/* Yükleme alanı */}
         <div
@@ -175,7 +185,7 @@ export default function KnowledgeBase() {
 
         {docs.some(d => d.status.startsWith('processing')) && (
           <p className="text-[10px] text-center mb-3 leading-snug px-1" style={{ color: 'var(--warning)' }}>
-            (Yüklenen belgelerde en fazla 10 görsel işlenmektedir. Çok fazla görsel içeren belgelerin işleme adımları uzun sürebilir lütfen bekleyiniz ve bir hata ile karşılaşırsanız sunucu sahibi ile iletişime geçiniz.)
+            Belge işleniyor. Belge başına en fazla 10 görsel okunur; çok görselli belgeler uzun sürebilir.
           </p>
         )}
 

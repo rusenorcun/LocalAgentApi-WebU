@@ -4,117 +4,177 @@ Duzenlenebilir ayarlar data/settings.json'da tutulur ve calisirken `config`
 modulune uygulanir (setattr). Boylece tum kod config.X'i okumaya devam eder,
 degisiklikler yeniden baslatmadan etki eder.
 
+YENI AYAR EKLEMEK: config.py'de varsayilanini tanimla, SETTINGS listesine bir satir ekle.
+Panel formu bu listeden cizilir (GET /api/v2/admin/settings); arayuzde kod degismez.
+
 PORT / JWT_SECRET / OLLAMA_HOST gibi degerler buraya DAHIL DEGIL (restart gerektirir).
 """
 import json
 import threading
+from dataclasses import dataclass
 
 from . import config
 
 _LOCK = threading.Lock()
 _FILE = config.DATA_DIR / "settings.json"
 
-# Duzenlenebilir anahtar -> tip
-EDITABLE: dict[str, type] = {
-    "MODEL_NAME": str,
-    "NUM_CTX": int,
-    "API_NUM_CTX": int,
-    "MAX_CHAT_TOKENS": int,
-    "ENABLE_COMPACTION": bool,
-    "ENABLE_THINKING": bool,
-    "ALLOW_REGISTRATION": bool,
-    # Dosya / gorsel
-    "ENABLE_IMAGE_ANALYSIS": bool,
-    "MAX_IMAGES_PER_FILE": int,
-    "IMAGE_MAX_EDGE": int,
-    "MIN_IMAGE_EDGE": int,
-    "MULTIMODAL_NUM_CTX": int,
-    "NUM_GPU": int,
-    "NUM_GPU_MULTIMODAL": int,
-    # Sistem promptlari (sunucunun modele ekledigi talimatlar)
-    "PROMPT_SUMMARY": str,
-    "PROMPT_SUMMARY_PREFIX": str,
-    "PROMPT_RAG": str,
-    "PROMPT_WEB_SEARCH": str,
-    "PROMPT_IMAGE_CAPTION": str,
+# Paneldeki bolumler (gosterim sirasiyla).
+GROUPS: dict[str, str] = {
+    "general": "Genel",
+    "chat": "Sohbet",
+    "files": "Dosya ve görsel",
+    "gpu": "GPU",
+    "prompts": "Sistem istemleri",
 }
+
+
+@dataclass(frozen=True)
+class Setting:
+    key: str                    # config modulundeki ad
+    type: type                  # str | int | bool
+    group: str                  # GROUPS anahtari
+    label: str
+    desc: str
+    # Sayisal anahtarlar icin guvenli aralik: admin ucuk bir deger girince (orn.
+    # NUM_CTX=10 milyon) Ollama runner'i OOM ile cokertmesin diye deger kirpilir.
+    min: int | None = None
+    max: int | None = None
+    advanced: bool = False      # panelde "Gelişmiş" altinda gizli
+    rows: int = 0               # >0: cok satirli metin kutusu
+    blank_resets: bool = False  # bos birakilirsa varsayilana doner
+
+
+SETTINGS: tuple[Setting, ...] = (
+    # ── Genel ──
+    Setting("ALLOW_REGISTRATION", bool, "general", "Yeni kayıt",
+            "Giriş ekranından yeni hesap açılabilsin. Kullanıcılarını ekledikten sonra kapat."),
+    Setting("MODEL_NAME", str, "general", "Varsayılan model",
+            "Yeni sohbetlerin başladığı modelin ham adı. Modeller sayfasından da seçilebilir."),
+    # ── Sohbet ──
+    Setting("NUM_CTX", int, "chat", "Bağlam penceresi (token)",
+            "Modele her istekte gönderilen en fazla token. Büyük değer daha çok hafıza ve daha çok VRAM "
+            "demektir; 16 GB için 8192–32768 uygundur.", 1024, 131072),
+    Setting("ENABLE_THINKING", bool, "chat", "Düşünme modu",
+            "Model cevaptan önce düşünür. Zor sorularda daha iyi, genelde daha yavaş yanıt verir."),
+    Setting("ENABLE_COMPACTION", bool, "chat", "Otomatik özetleme",
+            "Pencereye sığmayan eski mesajlar özetlenir; uzun sohbetlerde geçmiş unutulmaz."),
+    Setting("MAX_CHAT_TOKENS", int, "chat", "Sohbet saklama sınırı (token)",
+            "Tek sohbette tutulacak en fazla token. Aşılınca yeni sohbet istenir.",
+            10_000, 2_000_000, advanced=True),
+    Setting("API_NUM_CTX", int, "chat", "API bağlam penceresi (token)",
+            "/v1 istekleri (OpenCode, Aider, Cursor) için varsayılan. Öncelik: istekteki num_ctx, bağlantıya "
+            "özel değer, bu ayar, model kataloğu. 0 = model kataloğu.", 0, 131072, advanced=True),
+    # ── Dosya ve gorsel ──
+    Setting("ENABLE_IMAGE_ANALYSIS", bool, "files", "Görsel analizi",
+            "Ekli görseller, görsel destekleyen modele gönderilir. Kapalıyken hiç gönderilmez."),
+    Setting("MAX_IMAGES_PER_FILE", int, "files", "Dosya başına görsel",
+            "Bir dosyadan işlenecek en fazla görsel sayısı.", 1, 50),
+    Setting("IMAGE_MAX_EDGE", int, "files", "Görsel uzun kenarı (px)",
+            "Görseller bu boyuta küçültülür. Küçük değer az VRAM, az detay demektir.",
+            128, 4096, advanced=True),
+    Setting("MIN_IMAGE_EDGE", int, "files", "Asgari görsel boyutu (px)",
+            "Bundan küçük gömülü görseller (logo, ikon) atlanır.", 0, 1024, advanced=True),
+    Setting("MULTIMODAL_NUM_CTX", int, "files", "Görselli istek bağlamı (token)",
+            "Görsel içeren isteklerde kullanılan daha küçük bağlam penceresi.",
+            1024, 65536, advanced=True),
+    # ── GPU ──
+    Setting("NUM_GPU", int, "gpu", "GPU katman sayısı",
+            "Modelin GPU'ya yüklenecek katmanları. Düşürmek VRAM açar ama yavaşlatır. 0 = otomatik.",
+            0, 256, advanced=True),
+    Setting("NUM_GPU_MULTIMODAL", int, "gpu", "Görselli istek GPU katmanı",
+            "Görselli isteklere özel değer. Üsttekinden farklıysa model her geçişte yeniden yüklenir. "
+            "0 = aynı.", 0, 256, advanced=True),
+    # ── Sistem istemleri (sunucunun modele ekledigi talimatlar) ──
+    Setting("PROMPT_SUMMARY", str, "prompts", "Özetleme",
+            "Eski mesajlar özetlenirken modele verilen talimat.",
+            advanced=True, rows=4, blank_resets=True),
+    Setting("PROMPT_SUMMARY_PREFIX", str, "prompts", "Özet başlığı",
+            "Özet sohbete eklenirken başına konan satır.",
+            advanced=True, rows=1, blank_resets=True),
+    Setting("PROMPT_RAG", str, "prompts", "Proje belgesi",
+            "Bulunan belge kesitlerinin başına eklenen talimat.",
+            advanced=True, rows=4, blank_resets=True),
+    Setting("PROMPT_WEB_SEARCH", str, "prompts", "Web araması",
+            "Arama sonuçlarının başına eklenen talimat. {query} arama sorgusuyla değiştirilir.",
+            advanced=True, rows=4, blank_resets=True),
+    Setting("PROMPT_IMAGE_CAPTION", str, "prompts", "Belge görseli betimleme",
+            "Yüklenen belgedeki görseller bu istemle metne dökülür.",
+            advanced=True, rows=4, blank_resets=True),
+)
+
+BY_KEY: dict[str, Setting] = {s.key: s for s in SETTINGS}
 
 # settings.json uygulanmadan ONCEKI degerler (env/kod varsayilani) — panelde
-# "varsayilana don" icin; bos birakilan prompt da buna doner.
-DEFAULTS: dict = {k: getattr(config, k) for k in EDITABLE}
+# "varsayilana don" icin.
+DEFAULTS: dict = {k: getattr(config, k) for k in BY_KEY}
 
 
-# G7: Sayısal anahtarlar için güvenli aralıklar — admin uçuk bir değer girince
-# (örn. NUM_CTX=10 milyon) Ollama runner'ı OOM ile çökertmesin diye clamp edilir.
-LIMITS: dict[str, tuple[int, int]] = {
-    "NUM_CTX": (1024, 131072),
-    "API_NUM_CTX": (0, 131072),
-    "MAX_CHAT_TOKENS": (10_000, 2_000_000),
-    "MAX_IMAGES_PER_FILE": (1, 50),
-    "IMAGE_MAX_EDGE": (128, 4096),
-    "MIN_IMAGE_EDGE": (0, 1024),
-    "MULTIMODAL_NUM_CTX": (1024, 65536),
-    "NUM_GPU": (0, 256),
-    "NUM_GPU_MULTIMODAL": (0, 256),
-}
-
-
-def _coerce(t: type, v, key: str | None = None):
-    if t is bool:
+def _coerce(s: Setting, v):
+    if s.type is bool:
         if isinstance(v, bool):
             return v
         return str(v).strip().lower() in ("1", "true", "yes", "on", "evet")
-    if t is int:
+    if s.type is int:
         iv = int(v)
-        if key in LIMITS:
-            lo, hi = LIMITS[key]
-            iv = max(lo, min(hi, iv))
+        if s.min is not None:
+            iv = max(s.min, iv)
+        if s.max is not None:
+            iv = min(s.max, iv)
         return iv
-    return str(v)
+    text = str(v)
+    if s.blank_resets and not text.strip():
+        return DEFAULTS[s.key]
+    return text
+
+
+def _read_file() -> dict:
+    try:
+        with open(_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def init() -> None:
     """Baslangicta settings.json'u config'e uygula."""
-    if not _FILE.exists():
-        return
-    try:
-        with open(_FILE, encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception:
-        return
-    for k, v in data.items():
-        if k in EDITABLE:
+    for k, v in _read_file().items():
+        if k in BY_KEY:
             try:
-                setattr(config, k, _coerce(EDITABLE[k], v, key=k))
-            except Exception:
+                setattr(config, k, _coerce(BY_KEY[k], v))
+            except (ValueError, TypeError):
                 pass
 
 
 def current() -> dict:
     """Su anki duzenlenebilir ayar degerleri."""
-    return {k: getattr(config, k) for k in EDITABLE}
+    return {k: getattr(config, k) for k in BY_KEY}
+
+
+def schema() -> list[dict]:
+    """Panel formu: gruplar ve icindeki ayarlar, guncel degerleriyle."""
+    return [
+        {"key": g, "label": label, "items": [
+            {"key": s.key, "type": s.type.__name__, "label": s.label, "desc": s.desc,
+             "min": s.min, "max": s.max, "advanced": s.advanced, "rows": s.rows,
+             "value": getattr(config, s.key), "default": DEFAULTS[s.key]}
+            for s in SETTINGS if s.group == g]}
+        for g, label in GROUPS.items()
+    ]
 
 
 def update(changes: dict) -> dict:
     """Ayarlari canli uygula + settings.json'a yaz. Uygulanan degerleri dondurur."""
     applied = {}
     with _LOCK:
-        data = {}
-        if _FILE.exists():
-            try:
-                with open(_FILE, encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                data = {}
+        data = _read_file()
         for k, v in changes.items():
-            if k not in EDITABLE:
+            if k not in BY_KEY:
                 continue
             try:
-                val = _coerce(EDITABLE[k], v, key=k)
+                val = _coerce(BY_KEY[k], v)
             except (ValueError, TypeError):
                 continue
-            if k.startswith("PROMPT_") and not val.strip():
-                val = DEFAULTS[k]
             setattr(config, k, val)
             data[k] = val
             applied[k] = val

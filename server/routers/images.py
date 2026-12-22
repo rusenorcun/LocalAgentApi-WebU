@@ -16,16 +16,11 @@ from .. import config
 from ..auth_v2 import current_user
 from ..auth_v2 import audit
 from ..database import GeneratedImage, ImageUpload, User, get_session
-from ..services import image_jobs, image_store
+from ..safety.permissions import can_generate, can_nsfw
+from ..services import image_jobs, image_modes, image_store
 from ..services.comfy_client import ComfyClient
-from ..safety.permissions import (allowed_presets, can_generate, can_nsfw, can_use_preset,
-                                  can_use_video)
-from ..services.image_presets import (EDIT_PRESET, MAX_EDIT_SOURCES, PRESETS, QUALITIES,
-                                      SENSITIVE_PRESETS, LoraRef)
-from ..services.video_presets import (DEFAULT_DURATION, MAX_VIDEO_SOURCES, VIDEO_DURATIONS,
-                                      VIDEO_PRESET, VIDEO_PRESETS, VIDEO_QUALITIES, frame_count,
-                                      video_size)
-from ..services.workflow_builder import build, build_edit, build_video, validate
+from ..services.image_presets import MAX_EDIT_SOURCES, LoraRef
+from ..services.video_presets import DEFAULT_DURATION
 
 router = APIRouter(prefix="/api/v2/images", tags=["images"])
 
@@ -57,7 +52,6 @@ class JobIn(BaseModel):
     mode: Literal["generate", "edit", "video"] = "generate"
     sources: list[SourceIn] = Field(default_factory=list, max_length=MAX_EDIT_SOURCES)
     duration_s: Literal[3, 5, 10] = DEFAULT_DURATION   # yalniz video
-
 
 
 def get_comfy() -> ComfyClient:
@@ -111,18 +105,6 @@ async def _object_info(comfy: ComfyClient) -> dict | None:
     return data
 
 
-def _video_problems(info: dict | None, source: str | None = None) -> list[str]:
-    """Video grafigi kurulu ComfyUI'da calisir mi? Dosyalar kaliteden bagimsizdir: tek kontrol yeter."""
-    if not info:
-        return ["ComfyUI çevrimdışı"]
-    try:
-        w, h = video_size("fast", "16:9")
-        return validate(build_video(VIDEO_PRESETS[VIDEO_PRESET], "x", "", w, h,
-                                    frame_count(DEFAULT_DURATION), 0, source), info)
-    except Exception:  # noqa: BLE001  bozuk object_info -> 500 yerine "yok" say
-        return ["Doğrulama hatası"]
-
-
 @router.get("/presets")
 async def presets(user: User = Depends(require_image_user),
                   comfy: ComfyClient = Depends(get_comfy)):
@@ -134,47 +116,9 @@ async def presets(user: User = Depends(require_image_user),
             loras = await comfy.list_models("loras")
         except Exception:  # noqa: BLE001
             loras = []
-    out = []
-    allowed = set(allowed_presets(user))
-    for p in PRESETS.values():
-        if p.key not in allowed:
-            continue
-        available, missing = [], []
-        for q in QUALITIES:
-            w, h = p.resolutions["1:1"]
-            if info:
-                try:
-                    problems = validate(build(p, q, "x", "", w, h, 0, []), info)
-                except Exception:  # noqa: BLE001  bozuk object_info -> 500 yerine "yok" say
-                    problems = ["Doğrulama hatası"]
-            else:
-                problems = ["ComfyUI çevrimdışı"]
-            if problems:
-                missing.extend(x for x in problems if x not in missing)
-            else:
-                available.append(q)
-        supports_edit = False
-        if p.supports_edit and info and available:
-            try:
-                supports_edit = not validate(build_edit(p, "x", ["x.png"], 512, 512, 0, []), info)
-            except Exception:  # noqa: BLE001
-                supports_edit = False
-        out.append({"key": p.key, "label": p.label, "description": p.description,
-                    "aspects": list(p.resolutions), "supports_negative": p.supports_negative,
-                    "available_qualities": available, "missing": missing,
-                    "sensitive": p.key in SENSITIVE_PRESETS, "supports_edit": supports_edit})
-    edit = next((x for x in out if x["key"] == EDIT_PRESET and x["supports_edit"]), None)
-    video_ok = can_use_video(user)
-    video_missing = _video_problems(info) if video_ok else []
-    video_available = video_ok and not video_missing
-    return {"comfy_online": online, "allow_nsfw": can_nsfw(user), "presets": out, "loras": loras,
-            "edit_available": edit is not None,
-            "edit_qualities": edit["available_qualities"] if edit else [],
-            "video_available": video_available,
-            "video_from_image": video_available and not _video_problems(info, "x.png"),
-            "video_qualities": list(VIDEO_QUALITIES) if video_ok else [],
-            "video_durations": list(VIDEO_DURATIONS) if video_ok else [],
-            "video_missing": video_missing}
+    presets, modes = image_modes.describe(user, info)
+    return {"comfy_online": online, "allow_nsfw": can_nsfw(user), "presets": presets,
+            "modes": modes, "loras": loras}
 
 
 async def _check_sources(sources: list[SourceIn], user: User, db: AsyncSession) -> None:
@@ -191,60 +135,33 @@ async def _check_sources(sources: list[SourceIn], user: User, db: AsyncSession) 
             raise HTTPException(status_code=404, detail="Kaynak görsel bulunamadı")
 
 
-async def _create_video_job(body: JobIn, user: User, db: AsyncSession) -> dict:
-    if body.quality not in VIDEO_QUALITIES:
-        raise HTTPException(status_code=422, detail="Video için bu kalite desteklenmiyor")
-    if len(body.sources) > MAX_VIDEO_SOURCES:
-        raise HTTPException(status_code=422, detail="Video için en fazla bir kaynak görsel kullanılabilir")
-    if not can_use_video(user):
-        raise HTTPException(status_code=403, detail="Video modeli için izniniz yok")
-    await _check_sources(body.sources, user, db)
-    job_id = await image_jobs.enqueue(
-        user_id=user.id, request=body.request, quality=body.quality, aspect=body.aspect,
-        seed=body.seed, allow_nsfw=can_nsfw(user), skip_craft=body.skip_craft,
-        chat_id=body.chat_id, mode="video", duration_s=body.duration_s,
-        sources=[s.model_dump() for s in body.sources],
-    )
-    if body.sources:
-        try:
-            await audit("video_from_image", user_id=user.id,
-                        detail=",".join(f"{s.kind}:{s.id}" for s in body.sources))
-        except Exception:  # noqa: BLE001 - denetim kaydi isi engellemez
-            pass
-    return {"job_id": job_id}
-
-
 @router.post("/jobs")
 async def create_job(body: JobIn, user: User = Depends(require_image_user),
                      db: AsyncSession = Depends(get_session)):
-    if body.mode == "video":
-        return await _create_video_job(body, user, db)
-    if body.mode == "edit":
-        if not body.sources:
-            raise HTTPException(status_code=422, detail="Düzenleme için kaynak görsel gerekli")
-        if not can_use_preset(user, EDIT_PRESET):
-            raise HTTPException(status_code=403, detail="Düzenleme modeli için izniniz yok")
-        await _check_sources(body.sources, user, db)
-        job_id = await image_jobs.enqueue(
-            user_id=user.id, request=body.request, quality=body.quality, seed=body.seed,
-            allow_nsfw=can_nsfw(user), skip_craft=body.skip_craft, chat_id=body.chat_id,
-            mode="edit", sources=[s.model_dump() for s in body.sources],
-        )
+    mode = image_modes.MODES[body.mode]
+    try:
+        image_modes.check(mode, user, quality=body.quality, source_count=len(body.sources),
+                          preset=body.preset)
+    except image_modes.ModeError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    sources = body.sources if mode.max_sources else []
+    await _check_sources(sources, user, db)
+    extra = {}
+    if mode.pick_preset:
+        extra = {"preset": body.preset, "negative": body.negative,
+                 "loras": [LoraRef(x.name, x.strength) for x in body.loras]}
+    job_id = await image_jobs.enqueue(
+        user_id=user.id, request=body.request, mode=mode.key, quality=body.quality,
+        aspect=body.aspect, seed=body.seed, allow_nsfw=can_nsfw(user), skip_craft=body.skip_craft,
+        chat_id=body.chat_id, duration_s=body.duration_s, sources=[s.model_dump() for s in sources],
+        **extra,
+    )
+    if sources and mode.source_audit:
         try:
-            await audit("image_edit", user_id=user.id,
-                        detail=",".join(f"{s.kind}:{s.id}" for s in body.sources))
+            await audit(mode.source_audit, user_id=user.id,
+                        detail=",".join(f"{s.kind}:{s.id}" for s in sources))
         except Exception:  # noqa: BLE001 - denetim kaydi isi engellemez
             pass
-        return {"job_id": job_id}
-    if not can_use_preset(user, body.preset):
-        raise HTTPException(status_code=403, detail="Bu model için izniniz yok")
-    job_id = await image_jobs.enqueue(
-        user_id=user.id, request=body.request, preset=body.preset, quality=body.quality,
-        aspect=body.aspect, seed=body.seed,
-        loras=[LoraRef(x.name, x.strength) for x in body.loras],
-        allow_nsfw=can_nsfw(user), skip_craft=body.skip_craft, negative=body.negative,
-        chat_id=body.chat_id,
-    )
     return {"job_id": job_id}
 
 

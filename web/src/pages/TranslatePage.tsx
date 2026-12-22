@@ -241,19 +241,12 @@ export default function TranslatePage() {
   const outputWords = countWords(output)
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 anim-fade-up">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-semibold m-0" style={{ color: 'var(--text)' }}>
-            Yerel Çeviri
-          </h1>
-        </div>
-        {opts && !opts.recommended_installed && (
-          <p className="text-xs m-0" style={{ color: 'var(--text-3)' }}>
-            Önerilen çeviri modeli: <code>ollama pull {opts.recommended}</code>
-          </p>
-        )}
-      </div>
+    <div className="flex w-full flex-col gap-4">
+      {opts && !opts.recommended_installed && (
+        <p className="text-xs m-0" style={{ color: 'var(--text-3)' }}>
+          Daha iyi çeviri için önerilen model: <code>{opts.recommended}</code>
+        </p>
+      )}
 
       {optsQ.isError && (
         <p role="alert" className="text-sm m-0" style={{ color: 'var(--error)' }}>

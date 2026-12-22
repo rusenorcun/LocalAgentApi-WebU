@@ -17,9 +17,9 @@ iptal, galeri ve sahiplik kuralları aynen kullanılır.
   (varsayılan 5), `seed`, `skip_craft`, `chat_id`, `sources` (0 veya 1 adet `{kind,id}`).
   `quality:"max"` ya da birden çok kaynak → 422. İzin yok → 403. Kaynak kullanıcıya ait, bitmiş bir
   GÖRSEL değilse (video dahil) → 404. `mode:"edit"` kaynağı da video olamaz (404).
-- `GET /presets` ek alanları: `video_available: bool`, `video_from_image: bool`,
-  `video_qualities: string[]`, `video_durations: number[]`, `video_missing: string[]`.
-  `presets` listesi yalnız görsel presetlerini içerir. İzin yoksa `video_available=false`, listeler boş.
+- `GET /presets` → `modes` listesinde `video` kipi: `available`, `missing`, `qualities`, `durations`,
+  `max_sources` (görselden video kurulu değilse 0). Tanım: `server/services/image_modes.py`.
+  `presets` listesi yalnız görsel presetlerini içerir. İzin yoksa `video` kipi listelenmez.
 - İş nesnesi: `mode:"video"`, `preset:"ltx25"`, `duration_s: number|null` (görselde null).
 - `GET /{id}/file`: videoda `video/mp4` (Range destekli), `?thumb=1` her zaman webp kapak.
 

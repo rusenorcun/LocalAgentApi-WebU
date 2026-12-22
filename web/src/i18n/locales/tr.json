@@ -1,7 +1,5 @@
 {
   "app": {
-    "title": "LocalAgent",
-    "loading": "Yükleniyor...",
     "appName": "LocalAgent"
   },
   "common": {
@@ -13,36 +11,40 @@
     "search": "Ara",
     "loading": "Yükleniyor...",
     "error": "Hata",
-    "success": "Başarılı"
+    "success": "Başarılı",
+    "advanced": "Gelişmiş"
   },
   "nav": {
-    "overview": "Genel Bakış",
-    "system": "Sistem Monitörü",
     "chat": "Sohbet",
     "studio": "Stüdyo",
     "translate": "Çeviri",
+    "general": "Genel",
+    "persona": "Persona",
+    "account": "Hesap",
+    "api": "API erişimi",
+    "mcp": "MCP sunucusu",
     "models": "Modeller",
-    "storage": "Modeller & Depolama",
-    "mcp": "MCP Server",
-    "apikeys": "API Bağlantıları",
-    "logs": "Loglar",
     "users": "Kullanıcılar",
-    "docs": "Dokümantasyon",
+    "server": "Sunucu ayarları",
+    "system": "Sistem durumu",
+    "logs": "Etkinlik kaydı",
     "settings": "Ayarlar",
-    "groupWorkspace": "ÇALIŞMA ALANI",
-    "groupConnect": "BAĞLANTI & API",
-    "groupAdmin": "YÖNETİM",
-    "collapseNav": "Menüyü daralt",
-    "expandNav": "Menüyü genişlet",
-    "sessionActive": "Oturum aktif",
-    "commandsShortcut": "Komutlar"
+    "docs": "Dokümantasyon",
+    "shortcuts": "Klavye kısayolları",
+    "menu": "Menü",
+    "openMenu": "Menüyü aç",
+    "back": "Geri",
+    "collapse": "Kenar çubuğunu daralt",
+    "expand": "Kenar çubuğunu genişlet",
+    "accountMenu": "Hesap menüsü",
+    "admin": "Yönetici",
+    "noAccess": "Bu sayfaya erişimin yok."
   },
   "auth": {
     "login": "Giriş Yap",
     "register": "Kayıt Ol",
     "username": "Kullanıcı Adı",
     "password": "Şifre",
-    "confirmPassword": "Şifreyi Onayla",
     "loginTitle": "Tekrar hoş geldiniz",
     "registerTitle": "Hesap oluştur",
     "switchToRegister": "Hesabınız yok mu? Kayıt olmak için sunucu sahibi ile iletişime geçin",
@@ -50,89 +52,64 @@
     "loggingIn": "Giriş yapılıyor...",
     "registering": "Kaydediliyor...",
     "logout": "Çıkış Yap",
-    "passwordStrength": "Şifre güvenliği",
-    "weakPassword": "Zayıf",
-    "fairPassword": "Orta",
-    "strongPassword": "Güçlü",
-    "veryStrongPassword": "Çok güçlü",
-    "errors": {
-      "invalidUsername": "Geçersiz kullanıcı adı (3-32, harf/rakam/._-)",
-      "passwordTooShort": "Şifre en az 8 karakter olmalı",
-      "passwordMismatch": "Şifreler eşleşmiyor"
-    },
     "subtitleLogin": "LocalAgent paneline giriş yap",
     "subtitleRegister": "LocalAgent hesabı oluştur"
   },
   "chat": {
-    "newChat": "Yeni Sohbet",
+    "newChat": "Yeni sohbet",
     "search": "Sohbet ara...",
     "noChats": "Henüz sohbet yok",
-    "today": "Bugün",
-    "yesterday": "Dün",
-    "thisWeek": "Bu Hafta",
-    "older": "Daha Eski",
     "pinChat": "Sabitle",
     "unpinChat": "Sabitliği Kaldır",
     "renameChat": "Yeniden Adlandır",
     "deleteChat": "Sohbeti Sil",
     "chatDeleted": "Sohbet silindi",
-    "undo": "Geri Al",
     "thinking": "Düşünüyor...",
     "thinkingLive": "Düşünüyor… {{s}} sn",
     "thinkingProcess": "Düşünme süreci",
     "thinkingDuration": "{{s}} sn düşündü",
     "activityTitle": "Neler oluyor",
-    "generating": "Yanıt üretiliyor...",
     "stop": "Durdur",
     "regenerate": "Yeniden Üret",
     "edit": "Düzenle",
     "copy": "Kopyala",
     "copied": "Kopyalandı!",
     "rawMarkdown": "Ham Markdown",
-    "renderedMarkdown": "Biçimlendirilmiş Görünüm",
     "queuePosition": "Önünde {{count}} istek var",
     "hostWaking": "Ana makine uyandırılıyor, lütfen bekleyin...",
-    "tokenBudget": "{{used}}/{{max}} token",
-    "tokenWarning": "Token limitine yaklaşıldı. Yeni sohbet açmayı düşünün.",
-    "tokenFull": "Token limiti doldu. Yeni sohbet açın.",
     "composer": {
       "placeholder": "Mesaj yaz…",
       "send": "Gönder",
-      "attach": "Dosya ekle",
-      "attachFile": "Dosya Ekle",
+      "attachFile": "Dosya ekle",
       "dropFile": "Dosyayı buraya bırak",
-      "saveDraft": "Taslak kaydedildi",
       "fileTooBig": "Dosya çok büyük (maks {{max}}MB)",
-      "uploading": "Yükleniyor..."
+      "placeholderBusy": "Yanıt yazılıyor; sıradaki mesajını hazırlayabilirsin…",
+      "add": "Ekle",
+      "voice": "Sesle yaz",
+      "stopVoice": "Dinlemeyi durdur",
+      "listening": "Dinleniyor",
+      "webOff": "Web aramasını kapat"
     },
     "source": "Kaynak",
     "sources": "Kaynaklar",
-    "model": "Model",
-    "changeModel": "Model değiştir",
     "compact": "Özetle",
     "compacting": "Özetleniyor...",
-    "compactHint": "Eski mesajları sürekli özete katarak bağlam penceresini küçültür",
     "quickSettings": {
-      "title": "Hızlı Ayarlar",
+      "title": "Sohbet ayarları",
       "shortTitle": "Ayarlar",
-      "chatModel": "Sohbet Modeli",
-      "visionModel": "Görü (Vision) Modeli",
-      "genParams": "Üretim Parametreleri",
-      "reset": "Sıfırla",
       "resetTitle": "Varsayılanlara dön",
       "numCtx": "Bağlam penceresi",
       "numPredict": "Yanıt uzunluğu",
       "temperature": "Yaratıcılık",
       "topP": "Çeşitlilik",
       "vramWarn": "Yüksek değer yavaşlatır / VRAM sorununa yol açabilir",
-      "persona": "Persona / Sistem Promptu",
-      "personaPlaceholder": "Modelin bu sohbetteki rolü/kuralları (örn. 'Kıdemli Python mentoru gibi davran')…"
+      "persona": "Bu sohbete özel talimat",
+      "personaPlaceholder": "Modelin bu sohbetteki rolü/kuralları (örn. 'Kıdemli Python mentoru gibi davran')…",
+      "presets": "Hazır talimatlar"
     },
     "tokenInfo": {
       "used": "kullanıldı",
-      "contextWindow": "Bağlam penceresi",
-      "vramWarn": "Yüksek değerler yanıt süresini uzatabilir / VRAM sorununa yol açabilir",
-      "settingsHint": "Diğer parametreler için sağ üstteki Araçlar panelini açın"
+      "contextWindow": "Bağlam penceresi"
     },
     "status": {
       "summarized": "Geçmiş özetlendi",
@@ -146,20 +123,19 @@
     },
     "webSearch": "Web araması",
     "sidebar": {
-      "extractSummary": "Özet Çıkart",
+      "extractSummary": "Özet çıkar",
       "select": "Seç",
-      "moveToProject": "Projeye Taşı",
+      "moveToProject": "Projeye taşı",
       "selected": "{{count}} seçildi",
       "summarizeAll": "Hepsini Özetle",
       "multiSelect": "Çoklu Seçim / Özetle",
-      "member": "Üye"
+      "more": "İşlemler",
+      "movedToProject": "Sohbet projeye taşındı",
+      "summaryReady": "Özet hazır: Sohbet paneli › Bilgi"
     },
     "welcome": {
       "title": "Nasıl yardımcı olabilirim?",
-      "subtitle": "Yeni bir sohbet başlatın.",
       "createFailed": "Sohbet oluşturulamadı",
-      "summaryCount": "Özetlenme sayısı",
-      "badge": "Yerel · Gizli · Senin donanımında",
       "prompts": {
         "code": "Kod İncelemesi",
         "codeText": "Bu kodu performans ve okunabilirlik açısından incele ve iyileştir.",
@@ -169,17 +145,18 @@
         "debugText": "Bu hatanın kök nedenini bulmama ve düzeltmeme yardım et.",
         "summarize": "Belge Özetle",
         "summarizeText": "Eklediğim belgeyi ana maddelerle özetle."
-      }
+      },
+      "emptyChat": "Boş sohbet aç"
     },
     "attachment": {
       "images": "görsel",
       "chars": "karakter metin",
-      "longDocWarn": "Belge çok fazla görsel içeriyor, işleme uzun sürebilir. Hata alırsanız sunucu sahibiyle iletişime geçin."
+      "longDocWarn": "Belgede çok görsel var; işlenmesi uzun sürebilir.",
+      "remove": "Eki kaldır"
     },
     "modelSelector": {
       "visionBadge": "Görüntü anlama (vision)"
     },
-    "deleted": "Sohbet silindi",
     "noResults": "Sonuç bulunamadı",
     "groups": {
       "pinned": "Sabitlenmiş",
@@ -189,71 +166,32 @@
       "older": "Daha Eski"
     },
     "summaries": {
-      "title": "Özetler",
-      "transferTo": "Sohbete Aktar",
-      "delete": "Sil",
-      "noChats": "Sohbet yok",
-      "sources": "kaynak"
+      "title": "Özetler"
     },
-    "knowledgeBase": "Bilgi Tabanı",
     "knowledgeBaseShort": "Bilgi",
     "promptsShort": "İstemler",
-    "bookmarksShort": "Yer İmi"
+    "bookmarksShort": "Yer imleri",
+    "deleteConfirm": "\"{{title}}\" kalıcı olarak silinsin mi?",
+    "actions": "Diğer işlemler",
+    "tools": "Sohbet paneli",
+    "searchInChat": "Bu sohbette ara",
+    "previousMatch": "Önceki sonuç",
+    "nextMatch": "Sonraki sonuç",
+    "downloadMarkdown": "Markdown indir",
+    "downloadJson": "JSON indir",
+    "compactHistory": "Eski mesajları özetle",
+    "saveAsPrompt": "İstem olarak kaydet",
+    "fork": "Buradan yeni sohbet başlat",
+    "speak": "Sesli oku",
+    "stopSpeaking": "Okumayı durdur"
   },
   "model": {
-    "selector": "Model seç",
-    "default": "Varsayılan yap",
-    "speed": "Hız",
-    "strengths": "Güçlü Yanlar",
-    "reasoning": "Muhakeme",
-    "code": "Kod",
-    "longContext": "Uzun Bağlam",
-    "general": "Genel",
-    "math": "Matematik",
-    "vision": "Görsel"
-  },
-  "admin": {
-    "title": "Admin Paneli",
-    "users": "Kullanıcılar",
-    "models": "Modeller",
-    "stats": "İstatistikler",
-    "audit": "Audit Log",
-    "settings": "Ayarlar",
-    "system": "Sistem",
-    "userActions": {
-      "lock": "Kilitle",
-      "unlock": "Kilidi Aç",
-      "makeAdmin": "Admin Yap",
-      "removeAdmin": "Adminliği Kaldır",
-      "delete": "Sil",
-      "revokeSessions": "Oturumları Sonlandır"
-    },
-    "totalUsers": "Toplam Kullanıcı",
-    "totalChats": "Toplam Sohbet",
-    "totalMessages": "Toplam Mesaj",
-    "activeUsers": "Aktif Kullanıcı",
-    "messages24h": "Son 24 Saat Mesaj",
-    "messages7d": "Son 7 Gün Mesaj"
-  },
-  "commands": {
-    "placeholder": "Komut veya sohbet ara...",
-    "newChat": "Yeni Sohbet",
-    "searchChats": "Sohbetlerde Ara",
-    "changeModel": "Model Değiştir",
-    "toggleTheme": "Tema Değiştir",
-    "openAdmin": "Admin Paneli",
-    "logout": "Çıkış Yap"
+    "selector": "Model seç"
   },
   "theme": {
     "light": "Açık",
     "dark": "Koyu",
-    "system": "Sistem",
-    "choose": "Tema Seçin"
-  },
-  "lang": {
-    "tr": "Türkçe",
-    "en": "İngilizce",
-    "choose": "Dil Seçin"
+    "system": "Sistem"
   },
   "onboarding": {
     "welcome": "Hoş Geldiniz!",
@@ -269,65 +207,89 @@
     "unknown": "Bilinmeyen bir hata oluştu."
   },
   "palette": {
-    "placeholder": "Sohbet ara, model değiştir…",
-    "newChat": "Yeni Sohbet",
-    "lightMode": "Aydınlık Tema",
-    "darkMode": "Karanlık Tema",
-    "noResults": "Sonuç bulunamadı"
+    "placeholder": "Sohbet, sayfa ya da istem ara…",
+    "newChat": "Yeni sohbet",
+    "lightMode": "Açık tema",
+    "darkMode": "Koyu tema",
+    "noResults": "Sonuç bulunamadı",
+    "groups": {
+      "action": "Eylemler",
+      "nav": "Sayfalar",
+      "chat": "Sohbetler",
+      "project": "Projeler",
+      "prompt": "İstemler",
+      "bookmark": "Yer imleri",
+      "search": "Mesajlarda"
+    }
   },
   "settings": {
     "theme": "Tema",
     "language": "Dil",
-    "changePassword": "Şifre Değiştir",
+    "changePassword": "Şifreyi değiştir",
     "currentPassword": "Mevcut şifre",
     "newPassword": "Yeni şifre",
     "confirmPassword": "Şifreyi tekrarla",
-    "passwordChanged": "Şifre başarıyla değiştirildi!",
+    "passwordChanged": "Şifre değiştirildi",
     "passwordMismatch": "Şifreler eşleşmiyor",
     "passwordTooShort": "Şifre en az 8 karakter olmalı",
     "save": "Kaydet",
     "light": "Açık",
     "dark": "Koyu",
     "system": "Sistem",
-    "title": "Kişiselleştirme",
-    "back": "Geri",
-    "persona": "Persona (tüm sohbetler)",
-    "personaHint": "Tüm sohbetlerde geçerli kişisel talimat/karakter. Sohbete özel persona buna eklenir.",
     "personaPlaceholder": "örn. 'Kısa ve teknik yanıt ver, Türkçe konuş, gereksiz açıklama yapma.'",
     "saved": "Kaydedildi",
-    "personalization": "Kişiselleştirme",
-    "navPersona": "Persona",
-    "navPassword": "Şifre",
-    "navSystem": "Sistem",
-    "monitor": {
-      "title": "Sistem İzleci",
-      "subtitle": "Kaynak kullanımı ve performans",
-      "live": "Canlı",
-      "cpu": "CPU",
-      "memory": "Bellek",
-      "disk": "Disk",
-      "cores": "{{n}} çekirdek",
-      "uptime": "Çalışma süresi",
-      "processes": "Süreç",
-      "load": "Sistem yükü",
-      "model": "Model",
-      "none": "Yok",
-      "status": {
-        "good": "Sağlıklı",
-        "elevated": "Yoğun",
-        "critical": "Kritik"
-      },
-      "error": "Metrikler alınamıyor",
-      "retry": "Yeniden dene",
-      "up": {
-        "day": "g",
-        "hour": "sa",
-        "minute": "dk",
-        "second": "sn"
-      },
-      "model_name": "Model Adı",
-      "vram_usage": "VRAM Kullanımı",
-      "gpu_usage": "GPU Kullanımı"
-    }
+    "appearance": "Görünüm",
+    "width": "İçerik genişliği",
+    "widthHint": "Sohbet ve sayfaların en fazla genişliği",
+    "widths": {
+      "narrow": "Dar",
+      "normal": "Normal",
+      "wide": "Geniş"
+    },
+    "whenDone": "Yanıt tamamlanınca",
+    "notify": "Bildirim göster",
+    "notifyHint": "Yalnız sekme arka plandayken",
+    "notifyDenied": "Bildirimlere tarayıcı ayarlarından izin vermelisin.",
+    "notifyUnsupported": "Bu tarayıcı masaüstü bildirimlerini desteklemiyor.",
+    "sound": "Ses çal",
+    "soundHint": "Uzun yanıtlar bitince kısa bir zil",
+    "soundTest": "Dinle",
+    "showPassword": "Şifreleri göster",
+    "myData": "Verilerim",
+    "backup": "Yedek indir",
+    "backupHint": "Sohbetler, projeler, istemler, yer imleri ve özetler tek JSON dosyasında",
+    "backupAction": "İndir",
+    "saveFailed": "Kaydedilemedi"
+  },
+  "navGroup": {
+    "personal": "Kişisel",
+    "connect": "Bağlantılar",
+    "admin": "Yönetim"
+  },
+  "navDesc": {
+    "chat": "Yerel modellerle konuş",
+    "studio": "Görsel ve video üret, düzenle",
+    "translate": "Metin çevir",
+    "general": "Görünüm, dil ve bildirimler",
+    "persona": "Modelin bütün sohbetlerde uyacağı kişisel talimat. Sohbete özel talimat buna eklenir.",
+    "account": "Şifren ve verilerin",
+    "api": "Başka uygulamalardan bağlanmak için anahtarlar ve sunucular",
+    "mcp": "Claude gibi uygulamaların yerel modellerini kullanması için",
+    "models": "Kurulu modeller, sohbette görünenler ve disk kullanımı",
+    "users": "Hesaplar, yetkiler ve oturumlar",
+    "server": "Kaydedince hemen uygulanır; yeniden başlatma gerekmez",
+    "system": "Ollama'nın kaynak kullanımı ve genel sayılar",
+    "logs": "Giriş, silme ve yönetim işlemleri"
+  },
+  "projects": {
+    "title": "Projeler",
+    "new": "Yeni proje",
+    "namePlaceholder": "Proje adı",
+    "showAll": "Tüm sohbetler",
+    "settings": "Ayarlar ve belgeler",
+    "delete": "Projeyi sil",
+    "deleteConfirm": "\"{{name}}\" projesi silinsin mi? Sohbetlerin ve belgelerin silinmez.",
+    "deleted": "Proje silindi",
+    "none": "Projesiz"
   }
 }

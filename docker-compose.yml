@@ -74,9 +74,9 @@ services:
       # token, imaj yeniden derlense bile kalıcı kalsın (mcp_http_baslat.bat
       # ile de AYNI dosyayı paylaşır).
       - ./mcp:/app/mcp
-      # Derlenen web arayüzü çıktısı: host'taki derlemelerin hemen yansıması için
-      - ./web/dist:/app/web/dist
-      # Admin 'Modeller & Depolama' sayfasi icin ComfyUI models klasoru (salt-okunur).
+      # web/dist bilerek baglanmaz: arayuz imajda derlenir. Baglanirsa host'taki eski
+      # derleme yenisinin ustunu orter ve yayin arayuze yansimaz.
+      # Modeller > Disk sekmesi icin ComfyUI models klasoru (salt-okunur).
       # .env icinde COMFY_MODELS_HOST_DIR=C:/AI/ComfyUI_windows_portable/ComfyUI/models verin;
       # verilmezse bos bir klasore baglanir ve sayfa yalniz ComfyUI ad listesini gosterir.
       - ${COMFY_MODELS_HOST_DIR:-./data/.comfy-models-unmounted}:/comfy-models:ro

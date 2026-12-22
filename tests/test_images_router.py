@@ -463,11 +463,16 @@ async def test_edit_job_rejects_too_many_sources(client_as):
     assert r.status_code == 422
 
 
+def _mode(body, key):
+    return next((m for m in body["modes"] if m["key"] == key), None)
+
+
 async def test_presets_offline_reports_edit_unavailable(client_as):
     u = await make_user("ed4", gen=True)
     async with client_as(u) as c:
         body = (await c.get("/api/v2/images/presets")).json()
-    assert body["edit_available"] is False and body["edit_qualities"] == []
+    edit = _mode(body, "edit")
+    assert edit["available"] is False and edit["qualities"] == [] and edit["missing"] == ["ComfyUI çevrimdışı"]
     assert all(p["supports_edit"] is False for p in body["presets"])
 
 
@@ -596,15 +601,15 @@ async def test_presets_video_fields(client_as):
 
     full = await get(u, VideoComfy(_info_for(image)))
     assert full["presets"] == []            # video preseti gorsel listesine karismaz
-    assert full["video_available"] is True and full["video_from_image"] is True
-    assert full["video_qualities"] == ["fast", "quality"] and full["video_durations"] == [3, 5, 10]
-    assert full["video_missing"] == []
-    only_text = await get(u, VideoComfy(_info_for(text)))
-    assert only_text["video_available"] is True and only_text["video_from_image"] is False
-    broken = await get(u, VideoComfy({"UNETLoader": {"input": {"required": {}}}}))
-    assert broken["video_available"] is False and "Eksik node: SaveVideo" in broken["video_missing"]
-    off = await get(u, OfflineComfy())
-    assert off["video_available"] is False and off["video_missing"] == ["ComfyUI çevrimdışı"]
+    assert [m["key"] for m in full["modes"]] == ["video"]   # izinsiz kip hic listelenmez
+    video = _mode(full, "video")
+    assert video["available"] is True and video["max_sources"] == 1 and video["missing"] == []
+    assert video["qualities"] == ["fast", "quality"] and video["durations"] == [3, 5, 10]
+    only_text = _mode(await get(u, VideoComfy(_info_for(text))), "video")
+    assert only_text["available"] is True and only_text["max_sources"] == 0
+    broken = _mode(await get(u, VideoComfy({"UNETLoader": {"input": {"required": {}}}})), "video")
+    assert broken["available"] is False and "Eksik node: SaveVideo" in broken["missing"]
+    off = _mode(await get(u, OfflineComfy()), "video")
+    assert off["available"] is False and off["missing"] == ["ComfyUI çevrimdışı"]
     no = await get(denied, VideoComfy(_info_for(image)))
-    assert no["video_available"] is False and no["video_from_image"] is False
-    assert no["video_qualities"] == no["video_durations"] == no["video_missing"] == []
+    assert [m["key"] for m in no["modes"]] == ["generate"]

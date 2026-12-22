@@ -289,3 +289,26 @@ def test_downloader_skips_optional_models_by_default(monkeypatch, tmp_path, argv
     monkeypatch.setattr(sys, "argv", ["x", "--comfy-root", str(tmp_path), *argv])
     dl.main()
     assert ("Lightricks/LTX-2.5" in repos) is video and "lokCX/4x-Ultrasharp" in repos
+
+
+async def test_api_listing_merges_gguf_and_skips_unknown_folders(monkeypatch, tmp_path):
+    """.gguf modelleri ayri listeden gelir, alt klasorler Windows'ta ters bolulu; listesi alinamayan klasor eksik sayilmaz."""
+    lists = {"diffusion_models": ["a.safetensors"], "unet_gguf": ["qwen_image_2512_Q8_0.gguf"],
+             "ultralytics": ["bbox\\face_yolov8m.pt"]}
+
+    class Fake:
+        async def health(self): return True
+        async def list_models(self, folder):
+            if folder not in lists:
+                raise sr.ComfyError("yok")
+            return lists[folder]
+
+    monkeypatch.setattr(sr, "ComfyClient", Fake)
+    names = await sr._fetch_comfy_names()
+    assert names == {"diffusion_models": ["a.safetensors", "qwen_image_2512_Q8_0.gguf"],
+                     "ultralytics": ["bbox/face_yolov8m.pt"]}
+    rep = sr.build_report(comfy_dir=None, comfy_names=names, ollama_tags=[], ollama_ps=[], images_dir=tmp_path)
+    missing = {m["name"] for m in rep["missing"]}
+    assert "diffusion_models/qwen_image_2512_Q8_0.gguf" not in missing
+    assert "ultralytics/bbox/face_yolov8m.pt" not in missing
+    assert missing and all(m.startswith("diffusion_models/") for m in missing)

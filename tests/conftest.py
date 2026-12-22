@@ -56,9 +56,8 @@ def sensitive_qwen21(monkeypatch):
     """Gercek SENSITIVE_PRESETS su an bos; admin-onayi mekanizmasini test etmek
     icin qwen21'i gecici olarak hassas say."""
     from server.routers import admin as admin_router
-    from server.routers import images as images_router
     from server.safety import permissions
-    from server.services import image_presets
-    for mod in (image_presets, permissions, images_router, admin_router):
+    from server.services import image_modes, image_presets
+    for mod in (image_presets, permissions, image_modes, admin_router):
         monkeypatch.setattr(mod, "SENSITIVE_PRESETS", ("qwen21",))
     return ("qwen21",)

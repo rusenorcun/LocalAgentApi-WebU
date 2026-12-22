@@ -176,7 +176,7 @@ Model varsayılan kuruluma dahil değildir (~40 GB). LTX-2.5 deposu lisans onay�
 .venv\Scripts\python.exe scripts\download_comfy_models.py --comfy-root C:\AI\ComfyUI_windows_portable\ComfyUI --only ltx25
 ```
 
-İzin: görsel üretim yetkisi olan kullanıcılarda varsayılan olarak açıktır; Admin → Kullanıcılar → "Modeller" listesinden (`ltx25`) kapatılabilir.
+İzin: görsel üretim yetkisi olan kullanıcılarda varsayılan olarak açıktır; Ayarlar → Kullanıcılar → ⋯ → "İzinli modeller" listesinden (`ltx25`) kapatılabilir.
 
 ### İçerik politikası
 
@@ -203,7 +203,7 @@ Bellek yetmezse (OOM) iş bir kez tekrar denenir, olmazsa bir alt kalite seviyes
 
 ### Kullanıcı yetkileri
 
-Görsel, düzenleme ve video üretimi tüm rollere açıktır. Admin, **Admin → Kullanıcılar** sekmesinden tek tek kullanıcıları kapatabilir:
+Görsel, düzenleme ve video üretimi tüm rollere açıktır. Admin, **Ayarlar → Kullanıcılar** sayfasından tek tek kullanıcıları kapatabilir:
 
 - **Görsel üretim** (`can_generate_images`): Stüdyo sayfası ve sohbetteki `generate_image`, `edit_image`, `generate_video` araçları.
 
@@ -232,9 +232,9 @@ Uçlar (`Authorization: Bearer loc_...`), önek `/api/v2/openai/v1/images`:
 
 **MCP:** `generate_image` aracı (`yerel-ollama` sunucusu). Ortam: `LOCALAGENT_API_KEY`, `LOCALAGENT_API_BASE` (vars. `http://127.0.0.1:9000`), `IMAGE_SAVE_ROOTS` (yazmaya izin verilen klasörler; boş = dosya yazma kapalı).
 
-**Model izinleri:** Admin → Kullanıcılar → "Modeller". Varsayılan: tüm modeller açık; admin kullanıcı başına liste kısıtlayabilir. Stüdyo, sohbet aracı, MCP ve API aynı kuralı uygular.
+**Model izinleri:** Ayarlar → Kullanıcılar → ⋯ → "İzinli modeller". Varsayılan: tüm modeller açık; admin kullanıcı başına liste kısıtlayabilir. Stüdyo, sohbet aracı, MCP ve API aynı kuralı uygular.
 
-**Modeller & Depolama (admin):** `.env` içine `COMFY_MODELS_HOST_DIR=C:/AI/ComfyUI_windows_portable/ComfyUI/models` ekleyin (salt-okunur bağlanır); verilmezse sayfa yalnızca ComfyUI ad listesini gösterir.
+**Disk kullanımı (Ayarlar → Modeller → Disk):** `.env` içine `COMFY_MODELS_HOST_DIR=C:/AI/ComfyUI_windows_portable/ComfyUI/models` ekleyin (salt-okunur bağlanır); verilmezse sayfa yalnızca ComfyUI ad listesini gösterir.
 
 ## İstek kuyruğu (GPU kapısı)
 

@@ -1,56 +1,18 @@
-import { Component, lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
-import axios from 'axios'
+import { Component, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { refreshAccessToken } from './api/client'
 import { useAuthStore } from './store/authStore'
 import { useTheme } from './hooks/useTheme'
 import { FeedbackViewport } from './components/ui/Feedback'
+import { lazyPage } from './app/lazyPage'
+import { PAGES } from './app/navigation'
 import LandingPage from './pages/LandingPage'
 import LoginPage from './pages/LoginPage'
 
-// Yeniden derlemeden (deploy) sonra acik kalan sekme eski chunk adlarini ister
-// ve 404 alir ("Failed to fetch dynamically imported module"). Boyle bir hatada
-// sayfa bir kez yenilenir; yeni index.html guncel chunk adlarini getirir.
-// Dongu olmasin diye son 10 sn icinde zaten yenilendiyse (veya sessionStorage
-// kullanilamiyorsa) hata ErrorBoundary'e birakilir.
-const CHUNK_RELOAD_KEY = 'chunk-reload-at'
-
-function reloadOnceForStaleChunk(): boolean {
-  try {
-    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY)) || 0
-    if (Date.now() - last < 10_000) return false
-    sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
-  } catch {
-    return false
-  }
-  window.location.reload()
-  return true
-}
-
-function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
-  return lazy(() => load().catch((err) => {
-    // Yenileme surerken Suspense yedegi ekranda kalsin (hata sayfasi yanip sonmesin)
-    if (reloadOnceForStaleChunk()) return new Promise<never>(() => {})
-    throw err
-  }))
-}
-
-// Route-level code splitting: her sayfa kendi chunk'inda yuklenir. Ana paket
-// kuculur (KaTeX/highlight gibi agir bagimliliklar yalnizca ilgili sayfada
-// indirilir). Landing/Login ilk boyama icin eager kalir.
-const ChatPage = lazyPage(() => import('./pages/ChatPage'))
+// Panel sayfaları app/navigation.tsx kaydından gelir; burada yalnızca panel dışındakiler var.
 const OnboardingPage = lazyPage(() => import('./pages/OnboardingPage'))
-const AdminPage = lazyPage(() => import('./pages/admin/AdminPage'))
-const SettingsPage = lazyPage(() => import('./pages/SettingsPage'))
 const DocsPage = lazyPage(() => import('./pages/DocsPage'))
 const PanelLayout = lazyPage(() => import('./layouts/PanelLayout'))
-const OverviewPage = lazyPage(() => import('./pages/panel/OverviewPage'))
-const SystemMonitorPage = lazyPage(() => import('./pages/panel/SystemMonitorPage'))
-const McpServerPage = lazyPage(() => import('./pages/panel/McpServerPage'))
-const ApiKeysPage = lazyPage(() => import('./pages/panel/ApiKeysPage'))
-const StudioPage = lazyPage(() => import('./pages/StudioPage'))
-const TranslatePage = lazyPage(() => import('./pages/TranslatePage'))
-const StoragePage = lazyPage(() => import('./pages/panel/StoragePage'))
-
 
 function PageFallback() {
   return (
@@ -98,16 +60,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (token) return
     let cancelled = false
-    axios.post('/api/v2/auth/refresh', {}, { withCredentials: true })
-      .then((r) => {
-        if (!cancelled) {
-          const store = useAuthStore.getState()
-          store.setTokens(r.data.access_token, r.data.username, r.data.role)
-          if (r.data.theme || r.data.lang) {
-            store.setPreferences(r.data.theme, r.data.lang)
-          }
-        }
-      })
+    refreshAccessToken()
       .catch(() => {})
       .finally(() => { if (!cancelled) setChecking(false) })
     return () => { cancelled = true }
@@ -129,6 +82,12 @@ function RequirePanel({ children }: { children: ReactNode }) {
   )
 }
 
+/** Eski adresten yeni sayfaya; sorgu parametreleri korunur. */
+function Redirect({ to }: { to: string }) {
+  const { search, hash } = useLocation()
+  return <Navigate to={to + search + hash} replace />
+}
+
 export default function App() {
   useTheme()
 
@@ -136,27 +95,17 @@ export default function App() {
     <ErrorBoundary>
       <Suspense fallback={<PageFallback />}>
         <Routes>
-          {/* Herkese açık: ana sayfa artık sohbet DEĞİL, Panel/Dokümantasyon ayrımı yapan tanıtım sayfası */}
           <Route path="/" element={<LandingPage />} />
           <Route path="/docs" element={<DocsPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/onboarding" element={<OnboardingPage />} />
 
-          {/* Panel: tek gezinme rayı + üst başlık kabuğu, giriş şart */}
           <Route element={<RequirePanel><PanelLayout /></RequirePanel>}>
-            <Route path="/panel" element={<OverviewPage />} />
-            <Route path="/system" element={<SystemMonitorPage />} />
-            <Route path="/chat" element={<ChatPage />} />
-            <Route path="/chat/:chatId" element={<ChatPage />} />
-            <Route path="/admin/*" element={<AdminPage />} />
-            <Route path="/settings/*" element={<SettingsPage />} />
-            <Route path="/mcp" element={<McpServerPage />} />
-            <Route path="/apikeys" element={<ApiKeysPage />} />
-            <Route path="/studio" element={<StudioPage />} />
-            <Route path="/translate" element={<TranslatePage />} />
-            <Route path="/models" element={<StoragePage />} />
+            {PAGES.flatMap(({ path, routes = [], component: Page }) =>
+              [path, ...routes].map((p) => <Route key={p} path={p} element={<Page />} />))}
           </Route>
-
+          {PAGES.flatMap(({ path, aliases = [] }) =>
+            aliases.map((old) => <Route key={old} path={old} element={<Redirect to={path} />} />))}
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

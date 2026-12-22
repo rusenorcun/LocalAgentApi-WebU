@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { ImagePlus, Loader2, Upload, X } from 'lucide-react'
-import { fetchSourceBlob, MAX_EDIT_SOURCES, uploadSource, type SourceRef } from '../../api/images'
+import { fetchSourceBlob, uploadSource, type SourceRef } from '../../api/images'
 import { toast } from '../ui/Feedback'
 
-/** Duzenleme kaynagi: sunucudaki referans + (varsa) yerel onizleme URL'si. */
-export interface EditSource extends SourceRef {
+/** Kaynak gorsel: sunucudaki referans + (varsa) yerel onizleme URL'si. */
+export interface SourceImage extends SourceRef {
   localUrl?: string
   label?: string
 }
@@ -38,8 +38,8 @@ export function useSourceUrl(src: SourceRef | null | undefined): string | null {
 
 const ACCEPT = 'image/png,image/jpeg,image/webp'
 
-/** Dosyayi sunucuya yukler; basarili olursa EditSource dondurur. */
-export async function uploadAsSource(file: File): Promise<EditSource | null> {
+/** Dosyayi sunucuya yukler; basarili olursa SourceImage dondurur. */
+export async function uploadAsSource(file: File): Promise<SourceImage | null> {
   if (!ACCEPT.split(',').includes(file.type)) {
     toast('Yalnız PNG, JPEG veya WebP yüklenebilir', 'error')
     return null
@@ -54,7 +54,7 @@ export async function uploadAsSource(file: File): Promise<EditSource | null> {
 }
 
 function SourceTile({ src, main, badge, title, onRemove }: {
-  src: EditSource
+  src: SourceImage
   main: boolean
   badge?: string
   title: string
@@ -100,23 +100,14 @@ function SourceTile({ src, main, badge, title, onRemove }: {
   )
 }
 
-/** Duzenleme kaynaklari: ilk kaynak = duzenlenecek gorsel, digerleri ek referans (en fazla 2).
- *  Video formu ayni secimi max=1 ile kullanir: tek kaynak ilk kare olur. */
-export function EditSourcePicker({
-  sources,
-  onChange,
-  max = MAX_EDIT_SOURCES,
-  badge = 'Kaynak',
-  mainTitle = 'Düzenlenecek görsel',
-  galleryAction = 'Düzenle',
-}: {
-  sources: EditSource[]
-  onChange: (next: EditSource[]) => void
-  max?: number
-  badge?: string
-  mainTitle?: string
-  /** Galeri penceresinde bu secimi dolduran dugmenin adi. */
-  galleryAction?: string
+/** Kaynak gorsel secimi. Ilk gorsel ana kaynaktir (duzenlenecek gorsel / videonun ilk karesi),
+ *  digerleri ek referanstir. */
+export function SourcePicker({ sources, onChange, max, badge }: {
+  sources: SourceImage[]
+  onChange: (next: SourceImage[]) => void
+  max: number
+  /** Ana kaynagin rozeti, or. "İlk kare". */
+  badge: string
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
@@ -180,7 +171,7 @@ export function EditSourcePicker({
         }}
       />
       {main ? (
-        <SourceTile src={main} main badge={badge} title={mainTitle} onRemove={() => remove(0)} />
+        <SourceTile src={main} main badge={badge} title={badge} onRemove={() => remove(0)} />
       ) : (
         <button
           type="button"
@@ -196,7 +187,7 @@ export function EditSourcePicker({
             void addFiles(Array.from(e.dataTransfer.files))
           }}
           disabled={busy}
-          className="flex h-[180px] w-full flex-col items-center justify-center gap-2 rounded-lg text-center cursor-pointer"
+          className="flex h-[92px] w-full flex-col items-center justify-center gap-1.5 rounded-lg text-center cursor-pointer"
           style={{
             background: dragOver ? 'color-mix(in srgb, var(--accent) 10%, transparent)' : 'var(--bg-subtle)',
             border: `1px dashed ${dragOver ? 'var(--accent)' : 'var(--border-strong, var(--border))'}`,
@@ -205,9 +196,7 @@ export function EditSourcePicker({
         >
           {busy ? <Loader2 size={22} className="animate-spin" /> : <Upload size={22} />}
           <span>
-            Görsel yükle, sürükle-bırak ya da yapıştır
-            <br />
-            <span style={{ color: 'var(--text-3)' }}>veya galeriden bir görseli açıp “{galleryAction}” düğmesine bas</span>
+            Görsel seç, sürükle ya da yapıştır
           </span>
         </button>
       )}

@@ -16,7 +16,20 @@ export const register = (username: string, password: string) =>
 
 export const logout = () => api.post('/api/v2/auth/logout')
 
-export const getMe = () => api.get('/api/v2/auth/me')
+/** Sunucudaki karşılığı: server/safety/permissions.py `features()`. */
+export type Feature = 'admin' | 'images' | 'nsfw'
+
+export interface Me {
+  username: string
+  role: string
+  theme: string | null
+  lang: string
+  default_model: string | null
+  persona: string
+  features: Feature[]
+}
+
+export const getMe = () => api.get<Me>('/api/v2/auth/me')
 
 export const updatePreferences = (prefs: { theme?: string; lang?: string; default_model?: string; persona?: string }) =>
   api.patch('/api/v2/auth/me/preferences', prefs)

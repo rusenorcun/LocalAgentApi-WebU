@@ -38,7 +38,7 @@ export default function OnboardingPage() {
     } catch {
       /* yerel tercih yeterli */
     }
-    navigate('/panel')
+    navigate('/chat')
   }
 
   return (
@@ -46,7 +46,6 @@ export default function OnboardingPage() {
       className="relative min-h-[100dvh] flex items-center justify-center p-4 overflow-hidden"
       style={{ background: 'var(--bg)' }}
     >
-      <div className="absolute inset-0 pointer-events-none arch-grid opacity-70" />
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}

@@ -66,20 +66,6 @@ export const fmtUptime = (sec?: number | null) => {
 export const isDiskActive = (s?: Partial<SystemStats>) =>
   Boolean(s?.is_loading || (s?.disk_read_mbs ?? 0) >= 5 || (s?.disk_write_mbs ?? 0) >= 5)
 
-export interface SystemModelItem {
-  name: string
-  size: number
-  size_gb: number
-  vram_used: number
-  vram_used_mb: number
-  vram_used_gb: number
-  ram_used: number
-  ram_used_mb: number
-  ram_used_gb: number
-  vram_total: number
-  is_loaded: boolean
-  expires_at?: string | null
-}
-
-export const fetchSystemStats = () =>
-  api.get<SystemStats>('/api/v2/system/stats').then((r) => r.data)
+/** Yönetici ayrıntıları (çekirdekler, süreçler) dahil sistem ölçümleri. */
+export const fetchAdminSystemStats = () =>
+  api.get<SystemStats>('/api/v2/admin/system/stats').then((r) => r.data)

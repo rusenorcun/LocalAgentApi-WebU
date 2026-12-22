@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { RotateCcw, AlertTriangle } from 'lucide-react'
+import { ChevronDown, RotateCcw } from 'lucide-react'
 import { useUIStore, DEFAULT_GEN_PARAMS, type GenParams } from '../../store/uiStore'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getChat, patchChat } from '../../api/chats'
 import { listPrompts, markPromptUsed } from '../../api/prompts'
+import { errorText } from '../../lib/errors'
 import { toast } from '../ui/Feedback'
+import { Advanced, Menu } from '../ui/kit'
 
 const BUILTIN_PERSONAS = [
   {
@@ -38,6 +40,7 @@ interface SliderDef {
   format: (v: number) => string
   warnKey?: string
   warnThreshold?: number
+  advanced?: boolean
 }
 
 const SLIDER_DEFS: SliderDef[] = [
@@ -54,10 +57,11 @@ const SLIDER_DEFS: SliderDef[] = [
   {
     key: 'num_predict',
     labelKey: 'chat.quickSettings.numPredict',
+    advanced: true,
     min: 0,
     max: 16384,
     step: 512,
-    format: (v) => v === 0 ? 'Sınırsız' : `${v} tok`,
+    format: (v) => v === 0 ? '∞' : `${v} token`,
   },
   {
     key: 'temperature',
@@ -70,6 +74,7 @@ const SLIDER_DEFS: SliderDef[] = [
   {
     key: 'top_p',
     labelKey: 'chat.quickSettings.topP',
+    advanced: true,
     min: 0,
     max: 1,
     step: 0.05,
@@ -102,7 +107,6 @@ export default function QuickSettings({ chatId }: Props) {
     queryFn: () => listPrompts().then((r) => r.data.prompts),
     enabled: !!chatId,
   })
-  const customPersonas = (promptsData ?? []).filter((p) => p.is_system)
   const [persona, setPersona] = useState('')
   useEffect(() => { setPersona(chatData?.system_prompt || '') }, [chatData?.system_prompt, chatId])
   const savePersona = async (nextVal?: string) => {
@@ -112,126 +116,77 @@ export default function QuickSettings({ chatId }: Props) {
       await patchChat(chatId, { system_prompt: val })
       qc.invalidateQueries({ queryKey: ['chat', chatId] })
       toast(t('settings.saved', 'Kaydedildi'), 'success')
-    } catch (err: any) {
-      toast(err?.response?.data?.detail || err?.message || t('errors.serverError'), 'error')
+    } catch (err) {
+      toast(errorText(err, t('errors.serverError')), 'error')
     }
   }
 
-  const isModified = isGenParamsModified(genParams)
+  const slider = ({ key, labelKey, min, max, step, format, warnKey, warnThreshold }: SliderDef) => {
+    const val = genParams[key]
+    return (
+      <div key={key} className="py-1.5">
+        <label className="block">
+          <span className="flex items-center justify-between mb-1.5 text-[13px]" style={{ color: 'var(--text)' }}>
+            {t(labelKey)}
+            <span className="tabular-nums" style={{ color: val !== DEFAULT_GEN_PARAMS[key] ? 'var(--accent)' : 'var(--text-3)' }}>{format(val)}</span>
+          </span>
+          <input type="range" min={min} max={max} step={step} value={val} className="w-full cursor-pointer"
+            onChange={(e) => setGenParams({ [key]: parseFloat(e.target.value) })} />
+        </label>
+        {warnKey && warnThreshold && val > warnThreshold && (
+          <p className="text-xs mt-1 mb-0" style={{ color: 'var(--warning)' }}>{t(warnKey)}</p>
+        )}
+      </div>
+    )
+  }
+
+  const presets: { savedId?: string; title: string; content: string }[] = [
+    ...BUILTIN_PERSONAS,
+    ...(promptsData ?? []).filter((p) => p.is_system).map((p) => ({ savedId: p.id, title: p.title, content: p.content.trim() })),
+  ]
+  const pickPreset = (p: { savedId?: string; content: string }) => {
+    setPersona(p.content)
+    savePersona(p.content)
+    if (p.savedId) markPromptUsed(p.savedId).catch(() => {})
+  }
 
   return (
-    <div className="p-4 space-y-4">
+    <div className="px-4 py-3">
       {chatId && (
-        <div>
-          <p className="pm-kicker mb-1.5">
-            {t('chat.quickSettings.persona')}
-          </p>
-          <div className="flex flex-wrap gap-1 mb-2">
-            {BUILTIN_PERSONAS.map((bp) => (
-              <button
-                key={bp.id}
-                type="button"
-                onClick={() => { setPersona(bp.content); savePersona(bp.content) }}
-                className="text-[10.5px] px-2 py-0.5 rounded-full transition-colors hover:bg-[var(--surface-3)]"
-                style={{
-                  background: persona.trim() === bp.content ? 'var(--accent-soft)' : 'var(--surface-2)',
-                  color: persona.trim() === bp.content ? 'var(--accent)' : 'var(--text-2)',
-                  border: '1px solid var(--border)',
-                  cursor: 'pointer',
-                }}
-              >
-                {bp.title}
-              </button>
-            ))}
-            {customPersonas.map((cp) => (
-              <button
-                key={cp.id}
-                type="button"
-                onClick={() => {
-                  setPersona(cp.content)
-                  savePersona(cp.content)
-                  markPromptUsed(cp.id).catch(() => {})
-                }}
-                className="text-[10.5px] px-2 py-0.5 rounded-full transition-colors hover:bg-[var(--surface-3)]"
-                style={{
-                  background: persona.trim() === cp.content.trim() ? 'var(--accent-soft)' : 'var(--surface-2)',
-                  color: persona.trim() === cp.content.trim() ? 'var(--accent)' : 'var(--text-2)',
-                  border: '1px solid var(--border)',
-                  cursor: 'pointer',
-                }}
-              >
-                {cp.title}
-              </button>
-            ))}
+        <div className="mb-4">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <label htmlFor="chat-persona" className="text-[13px] font-medium" style={{ color: 'var(--text)' }}>
+              {t('chat.quickSettings.persona')}
+            </label>
+            <Menu
+              label={t('chat.quickSettings.presets')}
+              items={presets.map((p) => ({ label: p.title, checked: persona.trim() === p.content, onSelect: () => pickPreset(p) }))}
+              trigger={({ open, toggle, ref }) => (
+                <button ref={ref} type="button" className="side-link" onClick={toggle} aria-haspopup="menu" aria-expanded={open}>
+                  {t('chat.quickSettings.presets')} <ChevronDown size={12} />
+                </button>
+              )}
+            />
           </div>
           <textarea
+            id="chat-persona"
             value={persona}
             onChange={(e) => setPersona(e.target.value)}
             onBlur={() => savePersona()}
-            rows={3}
+            rows={4}
             placeholder={t('chat.quickSettings.personaPlaceholder')}
-            className="pm-input text-xs resize-none leading-relaxed"
+            className="pm-input text-[13px] resize-y leading-relaxed"
           />
         </div>
       )}
 
-      <div style={{ borderTop: '1px solid var(--border)' }} />
-
-      {/* Üretim parametreleri */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <p className="pm-kicker">
-            {t('chat.quickSettings.genParams')}
-          </p>
-          {isModified && (
-            <button
-              type="button"
-              onClick={resetGenParams}
-              className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-lg transition-colors hover:bg-[var(--surface-2)]"
-              style={{ color: 'var(--text-3)' }}
-              title={t('chat.quickSettings.resetTitle')}
-            >
-              <RotateCcw size={10} /> {t('chat.quickSettings.reset')}
-            </button>
-          )}
-        </div>
-
-        {SLIDER_DEFS.map(({ key, labelKey, min, max, step, format, warnKey, warnThreshold }) => {
-          const val = genParams[key] as number
-          const warning = warnKey && warnThreshold && val > warnThreshold ? t(warnKey) : null
-          return (
-            <div key={key}>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs" style={{ color: 'var(--text-2)' }}>{t(labelKey)}</span>
-                <span
-                  className="text-xs font-mono font-medium"
-                  style={{ color: val !== DEFAULT_GEN_PARAMS[key] ? 'var(--accent)' : 'var(--text-2)' }}
-                >
-                  {format(val)}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={min}
-                max={max}
-                step={step}
-                value={val}
-                onChange={(e) => setGenParams({ [key]: parseFloat(e.target.value) })}
-                className="w-full h-1.5 rounded-full appearance-none cursor-pointer"
-                style={{ accentColor: 'var(--accent)' }}
-              />
-              {warning && (
-                <p
-                  className="flex items-center gap-1 text-[10px] mt-1"
-                  style={{ color: 'var(--warning)' }}
-                >
-                  <AlertTriangle size={9} /> {warning}
-                </p>
-              )}
-            </div>
-          )
-        })}
-      </div>
+      {SLIDER_DEFS.filter((d) => !d.advanced).map(slider)}
+      <Advanced label={t('common.advanced')}>{SLIDER_DEFS.filter((d) => d.advanced).map(slider)}</Advanced>
+      {isGenParamsModified(genParams) && (
+        <button type="button" onClick={resetGenParams} className="side-link mt-1">
+          <RotateCcw size={12} className="mr-1.5" /> {t('chat.quickSettings.resetTitle')}
+        </button>
+      )}
     </div>
   )
 }

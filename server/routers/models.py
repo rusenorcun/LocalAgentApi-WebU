@@ -131,39 +131,24 @@ async def admin_list_models(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_session),
 ):
-    """Admin: tüm modeller (internal dahil) + Ollama keşif listesi."""
-    result = await db.execute(select(ModelCatalog).order_by(ModelCatalog.id))
-    catalog = result.scalars().all()
+    """Admin: katalog, diskteki ve bellekteki modeller; model basina tek satir."""
+    from ..services import model_overview, strata
 
-    # Ollama'daki mevcut modeller
-    ollama_raw = await chat.list_models()
-    ollama_names = {m["name"] for m in ollama_raw}
-    catalog_names = {m.ollama_name for m in catalog}
+    async def strata_status() -> list[dict]:
+        try:
+            return await strata.status()
+        except Exception:  # noqa: BLE001 - Strata kapaliyken liste yine acilsin
+            return []
 
-    # Sistem tarafindan referanslanan YARDIMCI modeller (ozetleme,
-    # embedding...). Katalogda yoklar ama SILINIRSE ozellikler bozulur
-    # — panelde ayrica isaretlenir.
-    helper_names = {n for n in (
-        config.MODEL_NAME, config.SUMMARY_MODEL, config.EMBED_MODEL,
-    ) if n}
-    _sizes = {m["name"]: m.get("size", 0) for m in ollama_raw}
-
-    unnamed = [
-        {
-            "ollama_name": n,
-            "display_name": None,
-            "size": _sizes.get(n, 0),
-            # Sistem yardimcisi mi? (silinirse ozellik bozulur)
-            "helper": n in helper_names,
-            # Kullanici sohbetlerinde secilebilir mi? (katalogda yok = hayir)
-            "unused": n not in helper_names,
-        }
-        for n in sorted(ollama_names - catalog_names)
-    ]
-
+    catalog = (await db.execute(select(ModelCatalog).order_by(ModelCatalog.id))).scalars().all()
+    installed, running, strata_models = await asyncio.gather(
+        chat.list_models(), chat.running_models(), strata_status())
     return {
-        "catalog": [_model_dict(m, "tr", admin=True) for m in catalog],
-        "unnamed_ollama_models": unnamed,
+        "ollama_online": bool(installed),
+        "models": model_overview.merge(
+            catalog=[_model_dict(m, "tr", admin=True) for m in catalog],
+            installed=installed, running=running, strata=strata_models,
+            helpers={config.SUMMARY_MODEL, config.EMBED_MODEL, config.IMAGE_PROMPT_MODEL}),
     }
 
 
@@ -303,19 +288,6 @@ async def admin_retune(admin: User = Depends(require_admin)):
 
 
 # ── Ollama sistem yönetimi (admin) ────────────────────────────────────────────
-
-@router.get("/admin/status")
-async def admin_ollama_status(admin: User = Depends(require_admin)):
-    """Çalışan (VRAM'de yüklü) + diskte yüklü modeller — sağlık/VRAM paneli için."""
-    from ..services import strata
-    running = await chat.running_models()
-    installed = await chat.list_models()  # [{name, size}]
-    try:
-        strata_models = await strata.status()  # [{name, title, up, profile}]
-    except Exception:
-        strata_models = []
-    return {"running": running, "installed": installed, "strata": strata_models}
-
 
 @router.post("/admin/uninstall")
 async def admin_uninstall(name: str = Body(..., embed=True), admin: User = Depends(require_admin)):

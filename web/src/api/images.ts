@@ -13,12 +13,22 @@ export interface PresetInfo {
   supports_negative: boolean; available_qualities: Quality[]; missing: string[]; sensitive?: boolean
   supports_edit?: boolean
 }
+/** Üretim kipi (görsel/düzenle/video). Kuralların tek kaynağı server/services/image_modes.py MODES. */
+export interface ModeInfo {
+  key: JobMode; label: string; available: boolean; missing: string[]
+  qualities: Quality[]
+  /** Boş: oran kaynak görselden gelir */
+  aspects: Aspect[]
+  /** Saniye; boş: süre seçilmez */
+  durations: number[]
+  /** 0: kaynak görsel kullanılamaz */
+  max_sources: number
+  source_required: boolean
+  /** Model, negatif istem ve LoRA seçilebilir */
+  pick_preset: boolean
+}
 export interface PresetsResponse {
-  comfy_online: boolean; allow_nsfw: boolean; presets: PresetInfo[]; loras: string[]
-  edit_available?: boolean; edit_qualities?: Quality[]
-  // Video alanları: eski sunucu göndermeyebilir.
-  video_available?: boolean; video_from_image?: boolean; video_qualities?: Quality[]
-  video_durations?: number[]; video_missing?: string[]
+  comfy_online: boolean; allow_nsfw: boolean; presets: PresetInfo[]; modes: ModeInfo[]; loras: string[]
 }
 export type JobMode = 'generate' | 'edit' | 'video'
 export interface SourceRef { kind: 'image' | 'upload'; id: string }
@@ -37,10 +47,8 @@ export interface JobRequest {
   mode?: JobMode; sources?: SourceRef[]; duration_s?: number
 }
 export interface UploadResult { upload_id: string; width: number; height: number }
-export const MAX_EDIT_SOURCES = 3
 
 export const QUALITY_LABELS: Record<Quality, string> = { fast: 'Hızlı', quality: 'Kaliteli', max: 'Maksimum' }
-export const ASPECTS: Aspect[] = ['1:1', '3:4', '4:3', '16:9', '9:16']
 export const STAGE_LABELS: Record<string, string> = {
   queued: 'Sırada', prompt: 'Talimat/prompt yazılıyor', waiting_gpu: 'GPU bekleniyor', rendering: 'Çiziliyor',
 }
@@ -51,6 +59,7 @@ export const stageLabel = (job: ImageJob) =>
 export const isTerminal = (s: JobStatus) => s === 'done' || s === 'error' || s === 'cancelled'
 
 export const getPresets = () => api.get<PresetsResponse>('/api/v2/images/presets').then((r) => r.data)
+export const listActiveJobs = () => api.get<{ jobs: ImageJob[] }>('/api/v2/images/jobs').then((r) => r.data.jobs)
 export const createJob = (body: JobRequest) => api.post<{ job_id: string }>('/api/v2/images/jobs', body).then((r) => r.data)
 export const getJob = (id: string) => api.get<ImageJob>(`/api/v2/images/jobs/${id}`).then((r) => r.data)
 export const cancelJob = (id: string) => api.post<{ cancelled: boolean }>(`/api/v2/images/jobs/${id}/cancel`).then((r) => r.data)

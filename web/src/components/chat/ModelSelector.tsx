@@ -102,18 +102,15 @@ export default function ModelSelector({ value, onChange, direction = 'down', blo
         ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`flex items-center gap-2 px-3 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--surface-2)] ${block ? 'w-full justify-between' : 'max-w-full'}`}
+        className={`flex items-center gap-1.5 px-2 py-1.5 text-[13px] font-medium transition-colors hover:bg-[var(--surface-2)] ${block ? 'w-full justify-between' : 'max-w-full'}`}
         style={{
-          color: 'var(--text)',
-          border: '1px solid var(--border)',
-          background: 'var(--surface)',
+          color: 'var(--text-2)',
+          border: `1px solid ${block ? 'var(--border)' : 'transparent'}`,
           borderRadius: 8,
           cursor: 'pointer',
         }}
       >
         <span className="flex items-center gap-2 min-w-0">
-          <span data-dot="active" />
-          {current?.is_vision && <Eye size={13} className="shrink-0" style={{ color: 'var(--accent)' }} />}
           <span className="max-w-[135px] sm:max-w-[180px] truncate">{current?.display_name ?? (value || t('model.selector', 'Model seç'))}</span>
         </span>
         <ChevronDown

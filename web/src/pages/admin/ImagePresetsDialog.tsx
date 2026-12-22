@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { effectivePresets, getImagePresetCatalog, setUserImagePresets, type AdminUserRow } from '../../api/adminImages'
+import type { AdminUser } from '../../api/admin'
+import { effectivePresets, getImagePresetCatalog, setUserImagePresets } from '../../api/adminImages'
 import { toast } from '../../components/ui/Feedback'
 
-export default function ImagePresetsDialog({ user, onClose }: { user: AdminUserRow; onClose: () => void }) {
+export default function ImagePresetsDialog({ user, onClose }: { user: AdminUser; onClose: () => void }) {
   const qc = useQueryClient()
   const catalogQ = useQuery({ queryKey: ['admin', 'image-presets'], queryFn: getImagePresetCatalog })
   const [checked, setChecked] = useState<Set<string>>(new Set(effectivePresets(user)))

@@ -14,7 +14,7 @@ from ..auth_v2 import (
     current_user, get_refresh_cookie, set_refresh_cookie,
 )
 from ..database import User, get_session
-from ..safety.permissions import can_generate, can_nsfw
+from ..safety.permissions import can_generate, can_nsfw, features
 
 router = APIRouter(prefix="/api/v2/auth", tags=["auth"])
 
@@ -195,6 +195,7 @@ async def me(user: User = Depends(current_user)):
         "persona": user.persona or "",
         "can_generate_images": can_generate(user),
         "can_nsfw_images": can_nsfw(user),
+        "features": features(user),
     }
 
 

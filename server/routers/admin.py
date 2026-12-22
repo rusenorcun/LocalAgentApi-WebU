@@ -304,6 +304,7 @@ async def stats(
 async def get_audit(
     action: str | None = None,
     username: str | None = None,
+    exclude: str | None = None,
     limit: int = 100,
     offset: int = 0,
     admin: User = Depends(require_admin),
@@ -312,8 +313,10 @@ async def get_audit(
     q = select(AuditLog).order_by(AuditLog.ts.desc())
     if action:
         q = q.where(AuditLog.action == action)
+    if exclude:
+        q = q.where(AuditLog.action != exclude)
     if username:
-        q = q.where(AuditLog.username == username)
+        q = q.where(AuditLog.username.contains(username, autoescape=True))
     q = q.offset(offset).limit(min(limit, 500))
     result = await db.execute(q)
     rows = result.scalars().all()
@@ -340,12 +343,7 @@ class SettingsPatch(BaseModel):
 
 @router.get("/settings")
 async def get_settings(admin: User = Depends(require_admin)):
-    return {
-        "settings": settings.current(),
-        "types": {k: t.__name__ for k, t in settings.EDITABLE.items()},
-        "defaults": settings.DEFAULTS,
-        "restart_only": ["PORT", "JWT_SECRET", "OLLAMA_HOST"],
-    }
+    return {"groups": settings.schema()}
 
 
 @router.put("/settings")
@@ -367,7 +365,7 @@ async def update_settings(
         await db.commit()
     await audit("admin_settings_update", user_id=admin.id, username=admin.username,
                 detail=str(list(applied.keys())))
-    return {"applied": applied, "settings": settings.current()}
+    return {"applied": applied, "groups": settings.schema()}
 
 
 

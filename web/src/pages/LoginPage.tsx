@@ -48,7 +48,7 @@ export default function LoginPage() {
       const { access_token, username: uname, role, theme, lang } = res.data
       setTokens(access_token, uname, role)
       if (theme || lang) setPreferences(theme, lang)
-      navigate(localStorage.getItem('onboarded') ? '/panel' : '/onboarding')
+      navigate(localStorage.getItem('onboarded') ? '/chat' : '/onboarding')
     } catch (err: any) {
       const msg = err.response?.data?.detail || t('errors.unknown')
       setError(msg)
@@ -63,7 +63,6 @@ export default function LoginPage() {
       className="relative min-h-[100dvh] grid place-items-center pt-16 pb-6 px-4 sm:p-6 overflow-hidden"
       style={{ background: 'var(--bg)' }}
     >
-      <div className="absolute inset-0 pointer-events-none arch-grid opacity-70" />
 
       <button
         type="button"

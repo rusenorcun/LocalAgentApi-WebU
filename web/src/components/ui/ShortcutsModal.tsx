@@ -3,25 +3,26 @@ import { createPortal } from 'react-dom'
 import { Keyboard, X } from 'lucide-react'
 import { useUIStore } from '../../store/uiStore'
 
+// Kısayolların kendisi: hooks/useGlobalShortcuts.ts, pages/ChatPage.tsx, components/chat/Composer.tsx
 const SHORTCUT_GROUPS = [
   {
-    title: 'GENEL & GEZİNTİ',
+    title: 'Genel',
     items: [
-      { keys: '⌘K / Ctrl+K', desc: 'Komut paletini aç (sohbet, proje, istem ara)' },
-      { keys: 'Alt+N', desc: 'Yeni sohbet başlat' },
-      { keys: 'Ctrl+Shift+L', desc: 'Açık / koyu tema arasında geç' },
-      { keys: 'Shift+?', desc: 'Klavye kısayolları penceresini aç / kapat' },
+      { keys: 'Ctrl+K', desc: 'Ara: sohbet, sayfa, proje, istem' },
+      { keys: 'Alt+N', desc: 'Yeni sohbet' },
+      { keys: 'Ctrl+B', desc: 'Kenar çubuğunu daralt / genişlet' },
+      { keys: 'Ctrl+Shift+L', desc: 'Açık / koyu tema' },
+      { keys: 'Shift+?', desc: 'Bu pencere' },
     ],
   },
   {
-    title: 'SOHBET ALANI',
+    title: 'Sohbet',
     items: [
-      { keys: 'Ctrl+B', desc: 'Sohbet geçmişi kenar çubuğunu aç / kapat' },
-      { keys: 'Ctrl+.', desc: 'Sağ araçlar panelini (ayarlar, bilgi, istemler, yer imleri) aç / kapat' },
-      { keys: 'Ctrl+Shift+F', desc: 'Aktif sohbet içinde mesaj ara' },
-      { keys: 'Enter', desc: 'Mesaj gönder (Shift+Enter: yeni satır)' },
-      { keys: '/', desc: 'Slash komutlarını ve kişisel istem kısayollarını aç' },
-      { keys: 'Esc', desc: 'Aktif üretimi durdur veya açık menüyü kapat' },
+      { keys: 'Enter', desc: 'Gönder (Shift+Enter: yeni satır)' },
+      { keys: '/', desc: 'Hazır komutlar ve kişisel istemler' },
+      { keys: 'Esc', desc: 'Yanıtı durdur' },
+      { keys: 'Ctrl+.', desc: 'Sohbet panelini aç / kapat' },
+      { keys: 'Ctrl+Shift+F', desc: 'Bu sohbette ara' },
     ],
   },
 ]
@@ -64,9 +65,8 @@ export default function ShortcutsModal() {
           <div className="flex items-center gap-2.5">
             <Keyboard size={16} style={{ color: 'var(--accent)' }} />
             <div>
-              <div className="pm-kicker">VERİMLİLİK</div>
               <h2 className="text-base font-bold m-0" style={{ color: 'var(--text)' }}>
-                Klavye Kısayolları
+                Klavye kısayolları
               </h2>
             </div>
           </div>
@@ -83,7 +83,7 @@ export default function ShortcutsModal() {
         <div className="p-5 space-y-5 max-h-[75vh] overflow-y-auto">
           {SHORTCUT_GROUPS.map((g) => (
             <div key={g.title}>
-              <div className="pm-kicker mb-2">{g.title}</div>
+              <div className="side-label" style={{ paddingLeft: 0 }}>{g.title}</div>
               <div className="space-y-1.5">
                 {g.items.map((it) => (
                   <div

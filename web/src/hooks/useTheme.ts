@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useAuthStore } from '../store/authStore'
 import { updatePreferences } from '../api/auth'
 // Kod bloğu vurgulama teması (highlight.js) sabit "dark" olarak import edilmişti —
@@ -18,34 +18,31 @@ function getHljsStyleEl(): HTMLStyleElement {
   return hljsStyleEl
 }
 
+const prefersDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches
+
 export function useTheme() {
   const { theme, setPreferences } = useAuthStore()
+  const isDark = theme === 'dark' || (theme === 'system' && prefersDark())
 
   useEffect(() => {
-    const root = document.documentElement
-    const apply = (isDark: boolean) => {
-      root.classList.toggle('dark', isDark)
-      getHljsStyleEl().textContent = isDark ? hljsDark : hljsLight
+    const apply = () => {
+      const dark = theme === 'dark' || (theme === 'system' && prefersDark())
+      document.documentElement.classList.toggle('dark', dark)
+      getHljsStyleEl().textContent = dark ? hljsDark : hljsLight
     }
-    const resolve = () => {
-      if (theme === 'dark') apply(true)
-      else if (theme === 'light') apply(false)
-      else apply(window.matchMedia('(prefers-color-scheme: dark)').matches)
-    }
-    resolve()
-
-    if (theme === 'system') {
-      const mq = window.matchMedia('(prefers-color-scheme: dark)')
-      const handler = () => resolve()
-      mq.addEventListener('change', handler)
-      return () => mq.removeEventListener('change', handler)
-    }
+    apply()
+    if (theme !== 'system') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    mq.addEventListener('change', apply)
+    return () => mq.removeEventListener('change', apply)
   }, [theme])
 
-  const setTheme = (t: string) => {
-    setPreferences(t, undefined)
-    updatePreferences({ theme: t }).catch(() => {})
-  }
+  /** Sunucuya da kaydeder; kayıt başarısızsa tercih yalnızca bu cihazda kalır. */
+  const setTheme = useCallback((next: string) => {
+    setPreferences(next, undefined)
+    updatePreferences({ theme: next }).catch(() => {})
+  }, [setPreferences])
+  const toggleTheme = useCallback(() => setTheme(isDark ? 'light' : 'dark'), [isDark, setTheme])
 
-  return { theme, setTheme }
+  return { theme, isDark, setTheme, toggleTheme }
 }

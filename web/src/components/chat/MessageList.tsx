@@ -20,7 +20,9 @@ import {
   GitFork,
   Volume2,
   VolumeX,
+  MoreHorizontal,
 } from 'lucide-react'
+import { Menu } from '../ui/kit'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -227,6 +229,16 @@ const MessageBubble = memo(function MessageBubble({
     timeStr,
   ].filter(Boolean) as string[]
 
+  const isAnswer = !isUser && !isSystem
+  const isSaved = !isOptimistic && msg.id != null
+  const canSpeak = isAnswer && !isStreaming && 'speechSynthesis' in window
+  const moreActions = [
+    isUser && isSaved && onSavePrompt && { label: t('chat.saveAsPrompt'), icon: BookmarkPlus, onSelect: () => onSavePrompt(msg.content) },
+    !isSystem && isSaved && onFork && { label: t('chat.fork'), icon: GitFork, onSelect: () => onFork(msg.id!) },
+    canSpeak && { label: t(speaking ? 'chat.stopSpeaking' : 'chat.speak'), icon: speaking ? VolumeX : Volume2, onSelect: toggleSpeak },
+    isAnswer && { label: t('chat.rawMarkdown'), icon: Code2, checked: rawMode, onSelect: () => setRawMode((v) => !v) },
+  ]
+
   return (
     <motion.div
       id={msg.id != null ? `msg-${msg.id}` : undefined}
@@ -424,18 +436,6 @@ const MessageBubble = memo(function MessageBubble({
             {copied ? <Check size={13} style={{ color: 'var(--success)' }} /> : <Copy size={13} />}
           </button>
 
-          {!isUser && !isSystem && (
-            <button
-              type="button"
-              onClick={() => setRawMode((v) => !v)}
-              className="p-1.5 rounded-lg hover:bg-[var(--surface-2)] transition-colors"
-              style={{ color: rawMode ? 'var(--accent)' : 'var(--text-3)' }}
-              title={rawMode ? t('chat.renderedMarkdown', 'Biçimlendirilmiş Görünüm') : t('chat.rawMarkdown', 'Ham Markdown')}
-            >
-              <Code2 size={13} />
-            </button>
-          )}
-
           {!isUser && msg.sources && msg.sources.length > 0 && (
             <button
               type="button"
@@ -477,30 +477,6 @@ const MessageBubble = memo(function MessageBubble({
             </button>
           )}
 
-          {!isUser && !isSystem && !isStreaming && typeof window !== 'undefined' && 'speechSynthesis' in window && (
-            <button
-              type="button"
-              onClick={toggleSpeak}
-              className="p-1.5 rounded-lg hover:bg-[var(--surface-2)]"
-              style={{ color: speaking ? 'var(--accent)' : 'var(--text-3)' }}
-              title={speaking ? 'Okumayı durdur' : 'Sesli oku'}
-            >
-              {speaking ? <VolumeX size={13} /> : <Volume2 size={13} />}
-            </button>
-          )}
-
-          {isUser && !isOptimistic && msg.id != null && onSavePrompt && (
-            <button
-              type="button"
-              onClick={() => onSavePrompt(msg.content)}
-              className="p-1.5 rounded-lg hover:bg-[var(--surface-2)]"
-              style={{ color: 'var(--text-3)' }}
-              title="İstem kütüphanesine kaydet"
-            >
-              <BookmarkPlus size={13} />
-            </button>
-          )}
-
           {!isSystem && !isOptimistic && msg.id != null && onBookmark && (
             <button
               type="button"
@@ -513,16 +489,18 @@ const MessageBubble = memo(function MessageBubble({
             </button>
           )}
 
-          {!isSystem && !isOptimistic && msg.id != null && onFork && (
-            <button
-              type="button"
-              onClick={() => onFork(msg.id!)}
-              className="p-1.5 rounded-lg hover:bg-[var(--surface-2)]"
-              style={{ color: 'var(--text-3)' }}
-              title="Bu mesajdan sohbeti çatalla"
-            >
-              <GitFork size={13} />
-            </button>
+          {moreActions.some(Boolean) && (
+            <Menu
+              label={t('chat.actions')}
+              items={moreActions}
+              trigger={({ open, toggle, ref }) => (
+                <button ref={ref} type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open}
+                  aria-label={t('chat.actions')} title={t('chat.actions')}
+                  className="p-1.5 rounded-lg cursor-pointer hover:bg-[var(--surface-2)]" style={{ color: 'var(--text-3)' }}>
+                  <MoreHorizontal size={13} />
+                </button>
+              )}
+            />
           )}
 
           {metaParts.length > 0 && (
@@ -942,7 +920,7 @@ export default function MessageList({
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="chat-messages-container h-full overflow-y-auto pt-4 md:pt-6 pb-6 space-y-4"
+        className="content-column h-full overflow-y-auto pt-4 md:pt-6 pb-6 space-y-4"
         style={{ scrollBehavior: stream.streaming ? 'auto' : 'smooth' }}
       >
         <AnimatePresence initial={false}>

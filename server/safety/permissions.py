@@ -4,6 +4,7 @@ Uretim tum rollere aciktir; admin tek tek kullanicilari kapatabilir (can_generat
 Yetiskin icerik yalniz admin rolundedir, kisiye ozel izni yoktur."""
 from typing import Iterable
 
+from .. import config
 from ..services.image_presets import PRESETS, SENSITIVE_PRESETS
 from ..services.video_presets import VIDEO_PRESET
 
@@ -52,6 +53,19 @@ def video_granted(user) -> bool:
 def can_use_video(user) -> bool:
     """Video uretebilir mi? allowed_presets() yalniz gorsel presetlerini dondurur; video buradan sorulur."""
     return can_generate(user) and video_granted(user)
+
+
+def features(user) -> list[str]:
+    """Arayuzun gosterecegi ozellikler (menu, sayfa, dugme). Istemci rol/bayrak yorumlamaz.
+
+    Yalniz gorunurluk icindir; her uc nokta yetkiyi ayrica kendisi denetler.
+    """
+    out = {
+        "admin": getattr(user, "role", None) == "admin",
+        "images": config.IMAGE_GEN_ENABLED and can_generate(user),
+        "nsfw": can_nsfw(user),
+    }
+    return [k for k, on in out.items() if on]
 
 
 def serialize_presets(keys: Iterable[str]) -> str:

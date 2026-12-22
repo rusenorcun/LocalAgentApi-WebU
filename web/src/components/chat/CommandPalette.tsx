@@ -1,21 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import {
-  Search, MessageSquarePlus, Sun, Moon, Hash, LayoutGrid, MessageSquare, Languages,
-  Image as ImageIcon, Server, KeyRound, Settings, Activity, Cpu, HardDrive, ScrollText,
-  Users, FileText, Folder, Sparkles, Bookmark, Keyboard,
-} from 'lucide-react'
+import { Search, SquarePen, Sun, Moon, Hash, Folder, Sparkles, Bookmark, Keyboard } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useUIStore } from '../../store/uiStore'
-import { useAuthStore } from '../../store/authStore'
 import { useTheme } from '../../hooks/useTheme'
 import { api } from '../../api/client'
-import { getChats, createChat, listBookmarks } from '../../api/chats'
+import { getChats, listBookmarks } from '../../api/chats'
 import { listProjects } from '../../api/projects'
 import { listPrompts, markPromptUsed } from '../../api/prompts'
-import { getMe } from '../../api/auth'
+import { useSession } from '../../hooks/useSession'
+import { useNewChat } from '../../hooks/useNewChat'
+import { HOME_PATH, PAGES } from '../../app/navigation'
 
 interface PaletteItem {
   id: string
@@ -35,24 +32,21 @@ interface SearchHit {
 
 export default function CommandPalette() {
   const { t } = useTranslation()
-  const qc = useQueryClient()
   const loc = useLocation()
   const commandPaletteOpen = useUIStore((s) => s.commandPaletteOpen)
   const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen)
-  const setActiveChatId = useUIStore((s) => s.setActiveChatId)
   const setActiveProjectId = useUIStore((s) => s.setActiveProjectId)
   const setComposerInsert = useUIStore((s) => s.setComposerInsert)
   const setShortcutsOpen = useUIStore((s) => s.setShortcutsOpen)
-  const role = useAuthStore((s) => s.role)
-  const { theme, setTheme } = useTheme()
+  const { can } = useSession()
+  const { isDark, toggleTheme } = useTheme()
+  const newChat = useNewChat()
   const navigate = useNavigate()
   const inputRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(0)
   const [searchHits, setSearchHits] = useState<SearchHit[]>([])
   const [searching, setSearching] = useState(false)
-
-  const isDark = theme === 'dark' || (theme === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
 
   // DİKKAT: ['chats'] anahtarı Sidebar ile paylaşılıyor — queryFn ŞEKLİ AYNI OLMALI (dizi).
   const { data } = useQuery({
@@ -78,13 +72,6 @@ export default function CommandPalette() {
     queryKey: ['bookmarks'],
     queryFn: () => listBookmarks().then((r) => r.data.bookmarks),
     enabled: commandPaletteOpen,
-  })
-
-  const { data: me } = useQuery({
-    queryKey: ['me'],
-    queryFn: () => getMe().then((r) => r.data),
-    enabled: commandPaletteOpen,
-    staleTime: 60_000,
   })
 
   // Ctrl+K / Cmd+K aç/kapat
@@ -143,66 +130,23 @@ export default function CommandPalette() {
     const q = query.trim().toLowerCase()
     const matchesQuery = (text: string) => !q || text.toLowerCase().includes(q)
 
+    const close = () => setCommandPaletteOpen(false)
+    const go = (path: string) => () => { navigate(path); close() }
+
     const actions: PaletteItem[] = [
-      {
-        id: 'new',
-        group: 'action',
-        icon: <MessageSquarePlus size={15} />,
-        label: t('palette.newChat'),
-        hint: 'Alt+N',
-        action: async () => {
-          const res = await createChat(t('chat.newChat'))
-          const id = res.data.id
-          setActiveChatId(id)
-          qc.invalidateQueries({ queryKey: ['chats'] })
-          navigate(`/chat/${id}`)
-          setCommandPaletteOpen(false)
-        },
-      },
-      {
-        id: 'theme',
-        group: 'action',
-        icon: isDark ? <Sun size={15} /> : <Moon size={15} />,
-        label: isDark ? t('palette.lightMode') : t('palette.darkMode'),
-        hint: 'Ctrl+Shift+L',
-        action: () => {
-          setTheme(isDark ? 'light' : 'dark')
-          setCommandPaletteOpen(false)
-        },
-      },
-      {
-        id: 'shortcuts',
-        group: 'action',
-        icon: <Keyboard size={15} />,
-        label: 'Klavye Kısayolları',
-        hint: 'Shift+?',
-        action: () => {
-          setCommandPaletteOpen(false)
-          setShortcutsOpen(true)
-        },
-      },
+      { id: 'new', group: 'action', icon: <SquarePen size={15} />, label: t('palette.newChat'), hint: 'Alt+N', action: go(HOME_PATH) },
+      { id: 'theme', group: 'action', icon: isDark ? <Sun size={15} /> : <Moon size={15} />,
+        label: t(isDark ? 'palette.lightMode' : 'palette.darkMode'), hint: 'Ctrl+Shift+L', action: () => { toggleTheme(); close() } },
+      { id: 'shortcuts', group: 'action', icon: <Keyboard size={15} />, label: t('nav.shortcuts'), hint: 'Shift+?',
+        action: () => { close(); setShortcutsOpen(true) } },
     ].filter((it) => matchesQuery(it.label))
 
-    const canStudio = role === 'admin' || Boolean(me?.can_generate_images)
-    const navRoutes: PaletteItem[] = [
-      { id: 'nav-overview', group: 'nav', icon: <LayoutGrid size={15} />, label: t('nav.overview', 'Genel Bakış'), hint: '/panel', action: () => { navigate('/panel'); setCommandPaletteOpen(false) } },
-      { id: 'nav-chat', group: 'nav', icon: <MessageSquare size={15} />, label: t('nav.chat', 'Sohbet'), hint: '/chat', action: () => { navigate('/chat'); setCommandPaletteOpen(false) } },
-      { id: 'nav-translate', group: 'nav', icon: <Languages size={15} />, label: t('nav.translate', 'Çeviri'), hint: '/translate', action: () => { navigate('/translate'); setCommandPaletteOpen(false) } },
-      ...(canStudio ? [{ id: 'nav-studio', group: 'nav', icon: <ImageIcon size={15} />, label: t('nav.studio', 'Görsel Stüdyosu'), hint: '/studio', action: () => { navigate('/studio'); setCommandPaletteOpen(false) } }] : []),
-      { id: 'nav-mcp', group: 'nav', icon: <Server size={15} />, label: t('nav.mcp', 'MCP Server'), hint: '/mcp', action: () => { navigate('/mcp'); setCommandPaletteOpen(false) } },
-      { id: 'nav-apikeys', group: 'nav', icon: <KeyRound size={15} />, label: t('nav.apikeys', 'API Bağlantıları'), hint: '/apikeys', action: () => { navigate('/apikeys'); setCommandPaletteOpen(false) } },
-      { id: 'nav-docs', group: 'nav', icon: <FileText size={15} />, label: t('nav.docs', 'Dokümantasyon'), hint: '/docs', action: () => { navigate('/docs'); setCommandPaletteOpen(false) } },
-      { id: 'nav-settings', group: 'nav', icon: <Settings size={15} />, label: t('nav.settings', 'Ayarlar'), hint: '/settings', action: () => { navigate('/settings/persona'); setCommandPaletteOpen(false) } },
-      ...(role === 'admin'
-        ? [
-            { id: 'nav-system', group: 'nav', icon: <Activity size={15} />, label: t('nav.system', 'Sistem Monitörü'), hint: '/system', action: () => { navigate('/system'); setCommandPaletteOpen(false) } },
-            { id: 'nav-models', group: 'nav', icon: <Cpu size={15} />, label: t('nav.models', 'Modeller'), hint: '/admin/models', action: () => { navigate('/admin/models'); setCommandPaletteOpen(false) } },
-            { id: 'nav-storage', group: 'nav', icon: <HardDrive size={15} />, label: t('nav.storage', 'Modeller & Depolama'), hint: '/models', action: () => { navigate('/models'); setCommandPaletteOpen(false) } },
-            { id: 'nav-logs', group: 'nav', icon: <ScrollText size={15} />, label: t('nav.logs', 'Loglar'), hint: '/admin/audit', action: () => { navigate('/admin/audit'); setCommandPaletteOpen(false) } },
-            { id: 'nav-users', group: 'nav', icon: <Users size={15} />, label: t('nav.users', 'Kullanıcılar'), hint: '/admin/users', action: () => { navigate('/admin/users'); setCommandPaletteOpen(false) } },
-          ]
-        : []),
-    ].filter((it) => matchesQuery(it.label) || (it.hint && matchesQuery(it.hint)))
+    const navRoutes: PaletteItem[] = PAGES
+      .filter((p) => can(p.requires) && matchesQuery(`${t(`nav.${p.id}`)} ${t(`navDesc.${p.id}`)}`))
+      .map((p) => ({
+        id: `nav-${p.id}`, group: 'nav', icon: <p.icon size={15} />, label: t(`nav.${p.id}`),
+        hint: p.group === 'main' ? undefined : t('nav.settings'), action: go(p.path),
+      }))
 
     const projectItems: PaletteItem[] = projects
       .filter((p) => matchesQuery(p.name) || (p.description && matchesQuery(p.description)))
@@ -236,25 +180,20 @@ export default function CommandPalette() {
             setCommandPaletteOpen(false)
             return
           }
-          const res = await createChat(p.title.slice(0, 48))
-          const id = res.data.id
-          sessionStorage.setItem('pending-initial-prompt', JSON.stringify({ chatId: id, content: p.content }))
-          qc.invalidateQueries({ queryKey: ['chats'] })
-          navigate(`/chat/${id}`)
           setCommandPaletteOpen(false)
+          await newChat({ title: p.title.slice(0, 48), prompt: p.content })
         },
       }))
 
     const filteredChats = (q
-      ? chats.filter((c: any) => c.title.toLowerCase().includes(q))
+      ? chats.filter((c) => c.title.toLowerCase().includes(q))
       : chats
-    ).slice(0, 6).map<PaletteItem>((c: any) => ({
+    ).slice(0, 10).map<PaletteItem>((c) => ({
       id: `chat-${c.id}`,
       group: 'chat',
       icon: <Hash size={15} />,
       label: c.title,
       action: () => {
-        setActiveChatId(c.id)
         navigate(`/chat/${c.id}`)
         setCommandPaletteOpen(false)
       },
@@ -275,7 +214,7 @@ export default function CommandPalette() {
       },
     }))
 
-    const chatTitleMap = new Map<string, string>(chats.map((c: any) => [c.id, c.title]))
+    const chatTitleMap = new Map<string, string>(chats.map((c) => [c.id, c.title]))
     const snippetItems: PaletteItem[] = searchHits.slice(0, 8).map((hit, i) => ({
       id: `hit-${hit.chat_id}-${hit.message_id ?? i}`,
       group: 'search',
@@ -283,17 +222,18 @@ export default function CommandPalette() {
       label: hit.snippet,
       hint: chatTitleMap.get(hit.chat_id) || undefined,
       action: () => {
-        setActiveChatId(hit.chat_id)
         navigate(`/chat/${hit.chat_id}${hit.message_id ? `?msg=${hit.message_id}` : ''}`)
         setCommandPaletteOpen(false)
       },
     }))
 
-    return [...actions, ...projectItems, ...promptItems, ...navRoutes, ...filteredChats, ...bookmarkItems, ...snippetItems]
+    // Boşken eylemler ve son sohbetler; arama varken önce sohbetler, sonra sayfalar.
+    return q
+      ? [...filteredChats, ...snippetItems, ...navRoutes, ...projectItems, ...promptItems, ...bookmarkItems, ...actions]
+      : [...actions, ...filteredChats, ...navRoutes]
   }, [
-    query, isDark, role, me, chats, projects, prompts, bookmarks, searchHits, loc.pathname,
-    t, navigate, qc, setActiveChatId, setActiveProjectId, setCommandPaletteOpen, setComposerInsert,
-    setShortcutsOpen, setTheme,
+    query, isDark, can, chats, projects, prompts, bookmarks, searchHits, loc.pathname, t, navigate, newChat,
+    setActiveProjectId, setCommandPaletteOpen, setComposerInsert, setShortcutsOpen, toggleTheme,
   ])
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -367,10 +307,13 @@ export default function CommandPalette() {
               </div>
 
               {/* Sonuçlar */}
-              <div className="p-2 max-h-80 overflow-y-auto">
+              <div className="p-2 max-h-[min(26rem,60vh)] overflow-y-auto">
                 {items.map((item, idx) => (
+                  <Fragment key={item.id}>
+                  {item.group !== items[idx - 1]?.group && (
+                    <div className="px-3 pt-2 pb-1 text-[11px] font-medium" style={{ color: 'var(--text-3)' }}>{t(`palette.groups.${item.group}`)}</div>
+                  )}
                   <button
-                    key={item.id}
                     onClick={() => item.action()}
                     onMouseEnter={() => setSelected(idx)}
                     className="w-full flex items-center gap-3 px-3 py-2 rounded-[var(--radius)] text-sm text-left transition-colors"
@@ -394,6 +337,7 @@ export default function CommandPalette() {
                       </span>
                     )}
                   </button>
+                  </Fragment>
                 ))}
                 {items.length === 0 && !searching && (
                   <p className="text-center py-6 text-sm" style={{ color: 'var(--text-3)' }}>

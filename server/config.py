@@ -358,7 +358,7 @@ IMAGES_DIR = DATA_DIR / "images"
 IMAGE_GEN_ENABLED = os.getenv("IMAGE_GEN_ENABLED", "true").lower() == "true"
 # Dis API (images_api): API anahtari basina ayni anda aktif (kuyrukta+calisan) is siniri.
 IMAGE_API_MAX_ACTIVE = int(os.getenv("IMAGE_API_MAX_ACTIVE", "3"))
-# Admin 'Modeller & Depolama' sayfasi: ComfyUI models klasorunun (salt-okunur) konteyner icindeki yolu.
+# Modeller > Disk sekmesi: ComfyUI models klasorunun (salt-okunur) konteyner icindeki yolu.
 # Bos/baglanmamissa sayfa yalniz ComfyUI'nin /models ad listesine duser (boyut yok).
 COMFY_MODELS_DIR = os.getenv("COMFY_MODELS_DIR", "").strip()
 # Gorseller YALNIZ data/images altinda tutulur: ComfyUI'nin kendi output klasorune

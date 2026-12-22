@@ -39,7 +39,6 @@ export default function LandingPage() {
       style={{ background: 'var(--bg)' }}
     >
       {/* Statik mimari ızgara */}
-      <div className="absolute inset-0 pointer-events-none arch-grid opacity-70" />
 
       {/* Header */}
       <header
@@ -116,7 +115,7 @@ export default function LandingPage() {
             <div className="flex flex-wrap gap-3 mb-10">
               <button
                 type="button"
-                onClick={() => navigate('/panel')}
+                onClick={() => navigate('/chat')}
                 className="pm-btn-primary px-6 py-3 text-[15px]"
               >
                 Panele gir <ArrowRight size={16} />
