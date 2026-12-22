@@ -21,7 +21,7 @@ from ..auth_v2 import audit
 from ..database import ApiKey, GeneratedImage, User, get_session
 from ..services import image_jobs, image_store
 from ..services.comfy_client import ComfyClient
-from ..services.image_perms import can_generate, can_nsfw, can_use_preset
+from ..safety.permissions import can_generate, can_nsfw, can_use_preset
 from .api_keys import current_user_by_api_key
 from .images import AspectIn, PresetIn, QualityIn, _own_row, get_comfy, job_dict
 from .ollama_openai import _extract_bearer
@@ -125,6 +125,14 @@ async def _wait_done(job_id: str, timeout_s: int) -> GeneratedImage | None:
         await asyncio.sleep(_POLL_S)
 
 
+async def _own_image(image_id: str, user: User, db: AsyncSession) -> GeneratedImage:
+    """Video isleri bu API'nin kapsami disinda: yokmus gibi davranilir (image/png diye sunulmaz)."""
+    row = await _own_row(image_id, user, db)
+    if row.mode == "video":
+        raise HTTPException(status_code=404, detail="Görsel bulunamadı")
+    return row
+
+
 def _urls(job_id: str) -> tuple[str, str]:
     url = f"{PREFIX}/{job_id}/file"
     return url, f"{url}?variant=preview"
@@ -194,7 +202,7 @@ async def generate(body: GenerationIn, wait: bool | None = Query(None),
 
 @router.get("/jobs/{image_id}")
 async def get_job(image_id: str, ctx: ApiCtx = Depends(api_ctx), db: AsyncSession = Depends(get_session)):
-    row = await _own_row(image_id, ctx.user, db)
+    row = await _own_image(image_id, ctx.user, db)
     prog = image_jobs.progress(image_id) or {}
     out = {**job_dict(row), "stage": prog.get("stage"), "progress": prog.get("progress")}
     if row.status == "done":
@@ -204,14 +212,14 @@ async def get_job(image_id: str, ctx: ApiCtx = Depends(api_ctx), db: AsyncSessio
 
 @router.post("/jobs/{image_id}/cancel")
 async def cancel_job(image_id: str, ctx: ApiCtx = Depends(api_ctx), db: AsyncSession = Depends(get_session)):
-    await _own_row(image_id, ctx.user, db)
+    await _own_image(image_id, ctx.user, db)
     return {"cancelled": await image_jobs.cancel(image_id)}
 
 
 @router.get("/{image_id}/file")
 async def image_file(image_id: str, variant: Literal["full", "preview", "thumb"] = "full",
                      ctx: ApiCtx = Depends(api_ctx), db: AsyncSession = Depends(get_session)):
-    row = await _own_row(image_id, ctx.user, db)
+    row = await _own_image(image_id, ctx.user, db)
     if row.status != "done" or not row.file_path:
         raise HTTPException(status_code=404, detail="Dosya yok")
     try:

@@ -122,3 +122,47 @@ async def test_image_job_waits_for_a_running_api_model_and_api_waits_for_the_ima
     api2_done.set()
     await asyncio.gather(t_api, t_img, t_api2)
     assert model_gate.stats()["active"] == [] and model_gate.stats()["api_models"] == {}
+
+
+async def test_video_also_evicts_small_models(monkeypatch):
+    # LTX kartin tamamini ister: 10 GB altindaki sohbet modeli de VRAM'de kalmamali.
+    unloaded = []
+    loaded = ["gemma4:12b", "bge-m3:latest"]
+
+    async def fake_loaded(client):
+        return [n for n in loaded if n not in unloaded]
+
+    async def fake_size(client, name):
+        return 1e9
+
+    async def fake_unload(client, name):
+        unloaded.append(name)
+
+    monkeypatch.setattr(model_gate, "_loaded_models", fake_loaded)
+    monkeypatch.setattr(model_gate, "_model_size", fake_size)
+    monkeypatch.setattr(model_gate, "_unload", fake_unload)
+
+    async with model_gate.video():
+        assert sorted(unloaded) == ["bge-m3:latest", "gemma4:12b"]
+        assert model_gate.stats()["busy"] is True
+    assert model_gate.stats()["busy"] is False
+
+
+async def test_video_survives_failed_eviction(monkeypatch):
+    async def nothing(client):
+        return []
+
+    async def boom(*a, **kw):
+        raise model_gate.UnloadTimeout("x")
+
+    monkeypatch.setattr(model_gate, "_loaded_models", nothing)
+    async with model_gate.image():
+        pass
+    real = model_gate._evict_other_big
+
+    async def only_all(client, model, keep, all_models=False):
+        return await (boom() if all_models else real(client, model, keep))
+
+    monkeypatch.setattr(model_gate, "_evict_other_big", only_all)
+    async with model_gate.video():
+        assert model_gate.stats()["busy"] is True

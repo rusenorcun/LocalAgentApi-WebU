@@ -1,31 +1,83 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, X } from 'lucide-react'
-import { cancelJob, fetchImageBlob, getJob, isTerminal, STAGE_LABELS, type ImageJob } from '../../api/images'
+import { cancelJob, fetchImageBlob, getJob, isTerminal, stageLabel, type ImageJob } from '../../api/images'
 import { toast } from '../ui/Feedback'
 
-export function useImageObjectUrl(id: string | null, thumb = false): string | null {
+/** Is dosyasini object URL olarak getirir; `failed` = indirme basarisiz. */
+export function useJobFile(id: string | null, thumb = false): { url: string | null; failed: boolean } {
   const [url, setUrl] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
     setUrl(null)
+    setFailed(false)
     if (!id) return
     let alive = true
     let made: string | null = null
-    fetchImageBlob(id, thumb)
+    const ctrl = new AbortController()
+    fetchImageBlob(id, thumb, ctrl.signal)
       .then((b) => {
         if (!alive) return
         made = URL.createObjectURL(b)
         setUrl(made)
       })
       .catch(() => {
-        if (alive) setUrl(null)
+        if (alive) setFailed(true)
       })
     return () => {
       alive = false
+      ctrl.abort()
       if (made) URL.revokeObjectURL(made)
     }
   }, [id, thumb])
-  return url
+  return { url, failed }
+}
+
+export const useImageObjectUrl = (id: string | null, thumb = false): string | null => useJobFile(id, thumb).url
+
+/** Biten video: MP4 inene kadar kapak karesi, sonra oynatici. */
+export function JobVideo({ job, url, failed, className }: {
+  job: ImageJob
+  url: string | null
+  failed: boolean
+  className: string
+}) {
+  const poster = useImageObjectUrl(job.id, true)
+  if (url) {
+    return (
+      <video
+        src={url}
+        poster={poster ?? undefined}
+        controls
+        playsInline
+        loop
+        aria-label={job.title || 'Video'}
+        className={className}
+      />
+    )
+  }
+  return (
+    <div
+      className="relative flex w-full items-center justify-center overflow-hidden"
+      style={{
+        aspectRatio: job.width && job.height ? `${job.width} / ${job.height}` : '16 / 9',
+        maxHeight: '55dvh',
+        background: 'var(--surface-3)',
+      }}
+    >
+      {poster && <img src={poster} alt="" className="absolute inset-0 h-full w-full object-contain" />}
+      <span
+        role="status"
+        className="relative rounded-md px-2 py-1 text-xs"
+        style={{
+          background: 'color-mix(in srgb, var(--bg) 82%, transparent)',
+          color: failed ? 'var(--error)' : 'var(--text-2)',
+        }}
+      >
+        {failed ? 'Video yüklenemedi.' : 'Video yükleniyor…'}
+      </span>
+    </div>
+  )
 }
 
 export default function ImageJobCard({
@@ -46,7 +98,9 @@ export default function ImageJobCard({
         ? false
         : 1500,
   })
-  const url = useImageObjectUrl(job?.status === 'done' ? jobId : null)
+  const { url, failed } = useJobFile(job?.status === 'done' ? jobId : null)
+  const isVideo = job?.mode === 'video'
+  const noun = isVideo ? 'Video' : 'Görsel'
 
   useEffect(() => {
     if (job?.status === 'done') onDone?.(job)
@@ -71,7 +125,7 @@ export default function ImageJobCard({
   const handleCancel = async () => {
     try {
       await cancelJob(jobId)
-      toast('Görsel işi iptal edildi', 'info')
+      toast(`${noun} işi iptal edildi`, 'info')
     } catch {
       toast('İptal isteği gönderilemedi', 'error')
     }
@@ -81,7 +135,7 @@ export default function ImageJobCard({
   if ((error as { response?: { status?: number } } | null)?.response?.status === 404) {
     return (
       <div className={`${box} flex items-start justify-between gap-2 p-3`} style={style}>
-        <span>Bu görsel silindi.</span>
+        <span>{job ? `Bu ${isVideo ? 'video' : 'görsel'} silindi.` : 'Bu içerik silindi.'}</span>
         {dismissBtn}
       </div>
     )
@@ -89,7 +143,7 @@ export default function ImageJobCard({
   if (!job && isError) {
     return (
       <div className={`${box} flex items-start justify-between gap-2 p-3`} style={style}>
-        <span>Görsel bilgisi alınamadı.</span>
+        <span>Üretim bilgisi alınamadı.</span>
         {dismissBtn}
       </div>
     )
@@ -107,8 +161,8 @@ export default function ImageJobCard({
       <div className={`${box} flex items-start justify-between gap-2 p-3`} style={{ ...style, color: 'var(--error)' }}>
         <span>
           {job.status === 'cancelled'
-            ? 'Görsel üretimi iptal edildi.'
-            : `Görsel üretilemedi: ${job.error ?? ''}`}
+            ? `${noun} üretimi iptal edildi.`
+            : `${noun} üretilemedi: ${job.error ?? ''}`}
         </span>
         {dismissBtn}
       </div>
@@ -128,7 +182,7 @@ export default function ImageJobCard({
               #{jobId.slice(0, 6)}
             </span>
             <span className="truncate font-medium tabular-nums" style={{ color: 'var(--text)' }}>
-              {STAGE_LABELS[job.stage ?? 'queued'] ?? 'Hazırlanıyor'}
+              {stageLabel(job)}
               {pct != null ? ` · %${pct}` : '…'}
             </span>
           </div>
@@ -136,6 +190,7 @@ export default function ImageJobCard({
             type="button"
             onClick={handleCancel}
             title="İptal"
+            aria-label="İptal"
             className="rounded p-1 hover:bg-[var(--surface-3)] cursor-pointer"
             style={{ border: 'none', background: 'transparent', color: 'var(--text-3)' }}
           >
@@ -157,7 +212,11 @@ export default function ImageJobCard({
 
   return (
     <div className={box} style={style}>
-      {url ? (
+      {isVideo ? (
+        <div className="flex w-full justify-center" style={{ background: 'var(--bg-subtle)' }}>
+          <JobVideo job={job} url={url} failed={failed} className="block max-h-[65vh] w-auto max-w-full" />
+        </div>
+      ) : url ? (
         <div
           className="flex w-full items-center justify-center overflow-hidden"
           style={{ background: 'var(--bg-subtle)' }}
@@ -181,13 +240,15 @@ export default function ImageJobCard({
       )}
       <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
         <span className="truncate tabular-nums" style={{ fontFamily: 'var(--font-mono)' }}>
-          {job.title || 'Görsel'} · {job.preset} · seed {job.seed}
+          {job.title || noun} · {job.preset}
+          {isVideo && job.duration_s ? ` · ${job.duration_s} sn` : ''} · seed {job.seed}
         </span>
         {url && (
           <a
             href={url}
-            download={`${job.id}.png`}
+            download={`${job.id}.${isVideo ? 'mp4' : 'png'}`}
             title="İndir"
+            aria-label="İndir"
             className="rounded p-1 hover:bg-[var(--surface-3)]"
             style={{ color: 'var(--text-2)' }}
           >

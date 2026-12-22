@@ -166,9 +166,26 @@ Docker kullanıyorsanız bu değerleri `.env` dosyasına yazın; `COMFY_HOST` ve
 
 Stüdyo'da preset `auto` seçilirse prompt üretici isteğe göre seçer (yazı/poster/karikatür/karmaşık sahne veya en yüksek kalite → `qwen21`, diğerleri → `zimage`).
 
+### Video üretimi (LTX-2.5)
+
+Stüdyo'dan ya da sohbetten (`generate_video` aracı) kısa, **sesli** video (H.264 MP4, 24 fps) üretilir; metinden ya da bir görselden başlanabilir (görsel ilk kare olur, en-boy ondan gelir). Süre 3, 5 veya 10 saniye; kalite `fast` (~0,4 MP) ya da `quality` (~0,9 MP). Görsel işleriyle aynı kuyruğu kullanır, bir video dakikalar sürebilir. Görsel API'si ve MCP videoyu desteklemez.
+
+Model varsayılan kuruluma dahil değildir (~40 GB). LTX-2.5 deposu lisans onayı ister: [huggingface.co/Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) sayfasında koşulları kabul edip `HF_TOKEN` ayarlayın, sonra:
+
+```
+.venv\Scripts\python.exe scripts\download_comfy_models.py --comfy-root C:\AI\ComfyUI_windows_portable\ComfyUI --only ltx25
+```
+
+İzin: görsel üretim yetkisi olan kullanıcılarda varsayılan olarak açıktır; Admin → Kullanıcılar → "Modeller" listesinden (`ltx25`) kapatılabilir.
+
 ### İçerik politikası
 
-İçerik filtresi yoktur. Tek sabit sınır: reşit olmayanları içeren cinsel içerik (`server/services/image_guard.py`). Yetişkin içerik, Admin → Kullanıcılar'da "Yetişkin içerik" yetkisi açık kullanıcılara (ve admin'e) serbesttir; kapalı kullanıcılarda prompt üretici güvenli versiyonu çizer.
+İçerik kuralları tek pakettedir: `server/safety/`. Denetim LocalAgent sunucusunda, istek ComfyUI'ye gitmeden önce yapılır; ComfyUI ayarları ve iş akışları değişmez.
+
+- **18 yaş altı:** reşit olmayan ya da yaşı belirsiz kişilerle cinsel içerik, admin dahil hiçbir rolde kabul edilmez (`minors.py`).
+- **Cinsel içerik:** yalnızca admin rolü isteyebilir; diğer kullanıcıların isteği reddedilir. Yüklenen fotoğraflara dayanan işlerde admin'e de kapalıdır.
+- **Denetim:** önce terim listeleri (`terms.py`), sonra yardımcı modelle anlam denetimi (`classifier.py`). Yardımcı model yanıt vermezse terim listesine takılan cinsel istekler admin için de reddedilir.
+- Rol kuralları ve kullanıcıya gösterilen mesajlar `policy.py`, üretim ve model izinleri `permissions.py` içindedir.
 
 ### Görsel depolama
 
@@ -186,12 +203,11 @@ Bellek yetmezse (OOM) iş bir kez tekrar denenir, olmazsa bir alt kalite seviyes
 
 ### Kullanıcı yetkileri
 
-Görsel üretim varsayılan olarak kapalıdır. Admin, **Admin → Kullanıcılar** sekmesinde her kullanıcı satırındaki iki düğmeyle yetki verir:
+Görsel, düzenleme ve video üretimi tüm rollere açıktır. Admin, **Admin → Kullanıcılar** sekmesinden tek tek kullanıcıları kapatabilir:
 
-- **Görsel üretim** (`can_generate_images`): Stüdyo sayfası ve sohbetteki `generate_image` aracı.
-- **Yetişkin içerik** (`can_nsfw_images`): yetişkin içeriğe izin verir (ayrıca görsel üretim açık olmalıdır).
+- **Görsel üretim** (`can_generate_images`): Stüdyo sayfası ve sohbetteki `generate_image`, `edit_image`, `generate_video` araçları.
 
-Admin her iki yetkiye de sahip sayılır. Tek sabit sınır: reşit olmayanları içeren cinsel içerik her koşulda reddedilir ve denetim kaydına yazılır.
+Cinsel içerik izni kişiye verilemez, yalnızca admin rolüne aittir. Reddedilen istekler denetim kaydına (`image_blocked`) nedeniyle yazılır.
 
 Üretilen görseller `data/images/<kullanıcı_id>/` altında saklanır.
 

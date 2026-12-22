@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ChevronDown, ChevronRight, Columns2, Pencil, Plus, RefreshCw, Shuffle, Trash2, Wand2, X } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, Clapperboard, Columns2, Pencil, Play, Plus, RefreshCw, Shuffle, Trash2, Wand2, X } from 'lucide-react'
 import { api } from '../api/client'
 import {
   ASPECTS,
   QUALITY_LABELS,
+  VIDEO_PRESET,
   createJob,
   deleteImage,
   getPresets,
@@ -18,23 +19,28 @@ import {
   type PresetKey,
   type Quality,
 } from '../api/images'
-import ImageJobCard, { useImageObjectUrl } from '../components/images/ImageJobCard'
+import ImageJobCard, { JobVideo, useImageObjectUrl, useJobFile } from '../components/images/ImageJobCard'
 import { BeforeAfter, EditSourcePicker, useSourceUrl, type EditSource } from '../components/images/EditSources'
 import { confirmDialog, toast } from '../components/ui/Feedback'
 import { lockBodyScroll } from '../lib/scrollLock'
 
 const field = { background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--text)' }
 const QUALITIES: Quality[] = ['fast', 'quality', 'max']
+const VIDEO_QUALITIES: Quality[] = ['fast', 'quality'] // 'max' videoda geçersiz
+const DEFAULT_DURATION = 5
 
 function Thumb({ job, onClick }: { job: ImageJob; onClick: () => void }) {
   const url = useImageObjectUrl(job.id, true)
   const label = job.aspect || (job.width && job.height ? `${job.width}×${job.height}` : null)
+  const isVideo = job.mode === 'video'
+  const name = job.title || job.user_prompt
   return (
     <div className="mb-3 break-inside-avoid">
       <button
         type="button"
         onClick={onClick}
-        title={job.title || job.user_prompt}
+        title={name}
+        aria-label={isVideo ? `Video: ${name}` : undefined}
         className="group relative block w-full overflow-hidden rounded-xl p-0 text-left cursor-pointer transition-all hover:border-[var(--border-strong)]"
         style={{
           background: 'var(--bg-subtle)',
@@ -52,6 +58,26 @@ function Thumb({ job, onClick }: { job: ImageJob; onClick: () => void }) {
           />
         ) : (
           <div className="h-full w-full animate-pulse" style={{ background: 'var(--surface-2)' }} />
+        )}
+        {isVideo && (
+          <>
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
+              <span
+                className="flex h-10 w-10 items-center justify-center rounded-full"
+                style={{ background: 'rgba(0,0,0,.55)', color: '#fff' }}
+              >
+                <Play size={18} fill="currentColor" />
+              </span>
+            </span>
+            {job.duration_s != null && (
+              <span
+                className="pointer-events-none absolute left-2 bottom-2 rounded-md px-1.5 py-0.5 text-[10px] tabular-nums"
+                style={{ background: 'rgba(0,0,0,.55)', color: '#fff', fontFamily: 'var(--font-mono)' }}
+              >
+                {job.duration_s} sn
+              </span>
+            )}
+          </>
         )}
         {label && (
           <span
@@ -76,9 +102,11 @@ function Detail({
   onClose,
   onRerun,
   onEdit,
+  onVideo,
   onDelete,
   rerunDisabled,
   editDisabled,
+  videoDisabled,
   deleting,
   deleteFailed,
 }: {
@@ -86,13 +114,17 @@ function Detail({
   onClose: () => void
   onRerun: (sameSeed: boolean) => void
   onEdit: () => void
+  onVideo: () => void
   onDelete: () => void
   rerunDisabled: boolean
   editDisabled: boolean
+  videoDisabled: boolean
   deleting: boolean
   deleteFailed: boolean
 }) {
-  const url = useImageObjectUrl(job.id)
+  const { url, failed } = useJobFile(job.id)
+  const isVideo = job.mode === 'video'
+  const noun = isVideo ? 'Video' : 'Görsel'
   const isEdit = job.mode === 'edit' && (job.sources?.length ?? 0) > 0
   const [compare, setCompare] = useState(isEdit)
   const beforeUrl = useSourceUrl(isEdit && compare ? job.sources![0] : null)
@@ -112,8 +144,8 @@ function Detail({
 
   const handleDelete = async () => {
     const ok = await confirmDialog({
-      title: 'Görseli sil',
-      message: 'Bu görsel kalıcı olarak silinsin mi?',
+      title: isVideo ? 'Videoyu sil' : 'Görseli sil',
+      message: isVideo ? 'Bu video kalıcı olarak silinsin mi?' : 'Bu görsel kalıcı olarak silinsin mi?',
       confirmText: 'Sil',
       danger: true,
     })
@@ -135,7 +167,7 @@ function Detail({
       >
         <div className="flex items-center justify-between gap-2 shrink-0 lg:hidden">
           <strong className="truncate text-sm" style={{ color: 'var(--text)' }}>
-            {job.title || 'Görsel'}
+            {job.title || noun}
           </strong>
           <button
             type="button"
@@ -152,7 +184,14 @@ function Detail({
           className="flex shrink-0 items-center justify-center overflow-hidden rounded-xl p-2 lg:min-h-0 lg:flex-1 lg:shrink"
           style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-subtle)' }}
         >
-          {url && compare && beforeUrl ? (
+          {isVideo ? (
+            <JobVideo
+              job={job}
+              url={url}
+              failed={failed}
+              className="block max-h-[55dvh] sm:max-h-[62dvh] lg:max-h-[calc(92dvh-3.5rem)] max-w-full w-auto h-auto rounded-lg"
+            />
+          ) : url && compare && beforeUrl ? (
             <BeforeAfter before={beforeUrl} after={url} />
           ) : url ? (
             <img
@@ -178,7 +217,7 @@ function Detail({
           style={{ color: 'var(--text-2)' }}
         >
           <div className="hidden lg:flex items-center justify-between gap-2">
-            <strong className="truncate" style={{ color: 'var(--text)' }}>{job.title || 'Görsel'}</strong>
+            <strong className="truncate" style={{ color: 'var(--text)' }}>{job.title || noun}</strong>
             <button
               type="button"
               onClick={onClose}
@@ -191,7 +230,8 @@ function Detail({
             </button>
           </div>
           <div className="text-xs" style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-3)' }}>
-            {isEdit ? 'düzenleme · ' : ''}{job.preset} · {QUALITY_LABELS[job.quality]} · {job.width}×{job.height} · seed {job.seed}
+            {isEdit ? 'düzenleme · ' : ''}{isVideo ? 'video · ' : ''}{job.preset} · {QUALITY_LABELS[job.quality]} · {job.width}×{job.height}
+            {isVideo && job.duration_s ? ` · ${job.duration_s} sn` : ''} · seed {job.seed}
           </div>
           {isEdit && (
             <button
@@ -225,15 +265,28 @@ function Detail({
             </section>
           )}
           <div className="mt-auto pt-2 flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={btn}
-              disabled={editDisabled}
-              onClick={onEdit}
-              title={editDisabled ? 'Düzenleme modeli kullanılamıyor' : 'Bu görseli talimatla düzenle'}
-            >
-              <Pencil size={14} /> Düzenle
-            </button>
+            {!isVideo && (
+              <>
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={editDisabled}
+                  onClick={onEdit}
+                  title={editDisabled ? 'Düzenleme modeli kullanılamıyor' : 'Bu görseli talimatla düzenle'}
+                >
+                  <Pencil size={14} /> Düzenle
+                </button>
+                <button
+                  type="button"
+                  className={btn}
+                  disabled={videoDisabled}
+                  onClick={onVideo}
+                  title={videoDisabled ? 'Görselden video üretimi kullanılamıyor' : 'Bu görsel videonun ilk karesi olur'}
+                >
+                  <Clapperboard size={14} /> Videoya dönüştür
+                </button>
+              </>
+            )}
             <button type="button" className={btn} disabled={rerunDisabled} onClick={() => onRerun(true)}>
               <RefreshCw size={14} /> Tekrar üret
             </button>
@@ -241,7 +294,7 @@ function Detail({
               <Shuffle size={14} /> Varyasyon
             </button>
             {url && (
-              <a className={btn} href={url} download={`${job.id}.png`}>
+              <a className={btn} href={url} download={`${job.id}.${isVideo ? 'mp4' : 'png'}`}>
                 İndir
               </a>
             )}
@@ -299,9 +352,12 @@ export default function StudioPage() {
   const [active, setActive] = useState<string[]>([])
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set())
   const [selected, setSelected] = useState<ImageJob | null>(null)
-  const [mode, setMode] = useState<JobMode>('generate')
+  const [tab, setTab] = useState<JobMode>('generate')
   const [editSources, setEditSources] = useState<EditSource[]>([])
   const [instruction, setInstruction] = useState('')
+  const [videoPrompt, setVideoPrompt] = useState('')
+  const [videoSources, setVideoSources] = useState<EditSource[]>([]) // en fazla 1: ilk kare
+  const [duration, setDuration] = useState(DEFAULT_DURATION)
 
   useEffect(() => {
     const jobs = activeJobsQ.data?.jobs
@@ -324,23 +380,24 @@ export default function StudioPage() {
     mutationFn: (body: JobRequest) => createJob(body),
     onSuccess: (r, vars) => {
       setActive((a) => (a.includes(r.job_id) ? a : [r.job_id, ...a]))
-      toast(vars.mode === 'edit' ? 'Düzenleme işi kuyruğa alındı' : 'Görsel üretim işi kuyruğa alındı', 'info', 2500)
+      const what = vars.mode === 'edit' ? 'Düzenleme' : vars.mode === 'video' ? 'Video üretim' : 'Görsel üretim'
+      toast(`${what} işi kuyruğa alındı`, 'info', 2500)
     },
-    onError: (err: any) => {
-      toast(err?.response?.data?.detail || 'Görsel isteği gönderilemedi', 'error')
+    onError: (err: any, vars) => {
+      toast(err?.response?.data?.detail || `${vars.mode === 'video' ? 'Video' : 'Görsel'} isteği gönderilemedi`, 'error')
     },
   })
   const remove = useMutation({
-    mutationFn: (id: string) => deleteImage(id),
-    onSuccess: (_r, id) => {
+    mutationFn: (job: ImageJob) => deleteImage(job.id),
+    onSuccess: (_r, job) => {
       setSelected(null)
-      toast('Görsel silindi', 'info')
+      toast(job.mode === 'video' ? 'Video silindi' : 'Görsel silindi', 'info')
       qc.invalidateQueries({ queryKey: ['images'] })
       // Sohbetteki kart onbellekten eski gorseli gostermesin.
-      qc.removeQueries({ queryKey: ['image-job', id] })
+      qc.removeQueries({ queryKey: ['image-job', job.id] })
     },
-    onError: (err: any) => {
-      toast(err?.response?.data?.detail || 'Görsel silinemedi', 'error')
+    onError: (err: any, job) => {
+      toast(err?.response?.data?.detail || (job.mode === 'video' ? 'Video silinemedi' : 'Görsel silinemedi'), 'error')
     },
   })
 
@@ -356,7 +413,13 @@ export default function StudioPage() {
       </div>
     )
   }
-  if (info && info.presets.length === 0) {
+  const videoAvailable = Boolean(info?.comfy_online && info?.video_available)
+  const videoMissing = info?.video_missing ?? []
+  const videoDurations = info?.video_durations ?? []
+  // İzin varsa sunucu ya seçenekleri ya da eksik listesini doldurur; izinsizde hepsi boştur.
+  const videoPermitted = Boolean(info?.video_available) || videoMissing.length > 0 || videoDurations.length > 0
+  const noImagePresets = Boolean(info) && info!.presets.length === 0
+  if (noImagePresets && !videoPermitted) {
     return (
       <div className="p-6 text-sm" style={{ color: 'var(--text-2)' }}>
         Hiçbir model için izniniz yok, yöneticinizden isteyin.
@@ -376,10 +439,33 @@ export default function StudioPage() {
   const editAvailable = Boolean(info?.comfy_online && info?.edit_available)
   const editQualities = info?.edit_qualities ?? []
   const editQuality: Quality = editQualities.includes(quality) ? quality : (editQualities[0] ?? 'fast')
+  // Yalnız video izni olan kullanıcı doğrudan Video sekmesine düşer.
+  const mode: JobMode = noImagePresets ? 'video' : tab
   const isEditMode = mode === 'edit'
+  const isVideoMode = mode === 'video'
+
+  const videoQualities = VIDEO_QUALITIES.filter((q) => info?.video_qualities?.includes(q))
+  const videoQuality: Quality = videoQualities.includes(quality) ? quality : (videoQualities[videoQualities.length - 1] ?? 'quality')
+  const videoDuration = videoDurations.includes(duration)
+    ? duration
+    : videoDurations.includes(DEFAULT_DURATION) ? DEFAULT_DURATION : (videoDurations[0] ?? DEFAULT_DURATION)
+  const videoFromImage = videoAvailable && Boolean(info?.video_from_image)
+  const videoSource = videoFromImage ? videoSources[0] : undefined
+  const videoBlockedReason = videoAvailable
+    ? undefined
+    : videoMissing.length > 0
+      ? `Video modeli hazır değil:\n${videoMissing.join('\n')}`
+      : 'Video modeli kurulu değil ya da bu model için izniniz yok'
+  const TABS: { id: JobMode; label: string; icon: typeof Wand2; blocked: boolean; why?: string }[] = [
+    { id: 'generate', label: 'Üret', icon: Wand2, blocked: noImagePresets, why: 'Görsel modelleri için izniniz yok' },
+    { id: 'edit', label: 'Düzenle', icon: Pencil, blocked: !editAvailable, why: 'Düzenleme için Qwen-Image 2.1 kurulu ve ComfyUI açık olmalı' },
+    { id: 'video', label: 'Video', icon: Clapperboard, blocked: !videoAvailable, why: videoBlockedReason },
+  ]
 
   const canSend = isEditMode
     ? Boolean(instruction.trim()) && editSources.length > 0 && !submit.isPending && editAvailable
+    : isVideoMode
+    ? Boolean(videoPrompt.trim()) && !submit.isPending && videoAvailable && videoQualities.length > 0
     : Boolean(request.trim()) && !submit.isPending && Boolean(info?.comfy_online) && !noRender
 
   const send = () => {
@@ -395,6 +481,19 @@ export default function StudioPage() {
       })
       return
     }
+    if (isVideoMode) {
+      submit.mutate({
+        mode: 'video',
+        request: videoPrompt.trim(),
+        quality: videoQuality,
+        aspect: videoSource ? null : aspect,
+        duration_s: videoDuration,
+        seed: seed.trim() ? Math.min(Number(seed), 4294967295) : null,
+        skip_craft: skipCraft,
+        sources: videoSource ? [{ kind: videoSource.kind, id: videoSource.id }] : [],
+      })
+      return
+    }
     submit.mutate({
       request: request.trim(),
       preset,
@@ -406,15 +505,30 @@ export default function StudioPage() {
       negative: negative.trim() || null,
     })
   }
+  const onCtrlEnter = (e: ReactKeyboardEvent) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault()
+      send()
+    }
+  }
   const startEdit = (job: ImageJob) => {
     setSelected(null)
     editSources.forEach((x) => x.localUrl && URL.revokeObjectURL(x.localUrl))
     setEditSources([{ kind: 'image', id: job.id, label: job.title ?? undefined }])
     setInstruction('') // yeni kaynak = yeni talimat (onceki talimat sona eklenmesin)
     setSeed('')
-    setMode('edit')
+    setTab('edit')
     window.scrollTo({ top: 0, behavior: 'smooth' })
     setTimeout(() => document.getElementById('studio-instruction')?.focus(), 50)
+  }
+  const startVideo = (job: ImageJob) => {
+    setSelected(null)
+    videoSources.forEach((x) => x.localUrl && URL.revokeObjectURL(x.localUrl))
+    setVideoSources([{ kind: 'image', id: job.id, label: job.title ?? undefined }])
+    setSeed('')
+    setTab('video')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setTimeout(() => document.getElementById('studio-video-prompt')?.focus(), 50)
   }
   const rerun = (job: ImageJob, sameSeed: boolean) => {
     setSelected(null)
@@ -429,9 +543,23 @@ export default function StudioPage() {
       })
       return
     }
+    if (job.mode === 'video') {
+      const sources = job.sources ?? []
+      submit.mutate({
+        mode: 'video',
+        request: job.final_prompt || job.user_prompt,
+        quality: job.quality === 'max' ? 'quality' : job.quality,
+        aspect: sources.length ? null : job.aspect,
+        duration_s: job.duration_s ?? DEFAULT_DURATION,
+        seed: sameSeed ? job.seed : null,
+        skip_craft: Boolean(job.final_prompt),
+        sources,
+      })
+      return
+    }
     submit.mutate({
       request: job.final_prompt || job.user_prompt,
-      preset: job.preset ?? 'auto',
+      preset: job.preset && job.preset !== VIDEO_PRESET ? job.preset : 'auto',
       quality: job.quality,
       aspect: job.aspect,
       seed: sameSeed ? job.seed : null,
@@ -466,16 +594,16 @@ export default function StudioPage() {
             <AlertTriangle size={14} /> Görsel motoru (ComfyUI) çalışmıyor.
           </div>
         )}
-        <div className="grid grid-cols-2 gap-1 rounded-lg p-1" style={{ background: 'var(--surface-2)' }} role="tablist">
-          {(['generate', 'edit'] as JobMode[]).map((m) => (
+        <div className="grid grid-cols-3 gap-1 rounded-lg p-1" style={{ background: 'var(--surface-2)' }} role="tablist" aria-label="Stüdyo modu">
+          {TABS.map(({ id: m, label, icon: Icon, blocked, why }) => (
             <button
               key={m}
               type="button"
               role="tab"
               aria-selected={mode === m}
-              disabled={m === 'edit' && !editAvailable && mode !== 'edit'}
-              title={m === 'edit' && !editAvailable ? 'Düzenleme için Qwen-Image 2.1 kurulu ve ComfyUI açık olmalı' : undefined}
-              onClick={() => setMode(m)}
+              disabled={blocked && mode !== m}
+              title={blocked ? why : undefined}
+              onClick={() => setTab(m)}
               className="inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-sm cursor-pointer disabled:opacity-40"
               style={
                 mode === m
@@ -483,32 +611,65 @@ export default function StudioPage() {
                   : { background: 'transparent', color: 'var(--text-3)', border: '1px solid transparent' }
               }
             >
-              {m === 'generate' ? <Wand2 size={14} /> : <Pencil size={14} />}
-              {m === 'generate' ? 'Üret' : 'Düzenle'}
+              <Icon size={14} />
+              {label}
             </button>
           ))}
         </div>
 
         {isEditMode ? (
           <>
-            <EditSourcePicker sources={editSources} onChange={setEditSources} />
+            <EditSourcePicker key="edit" sources={editSources} onChange={setEditSources} />
             <textarea
               id="studio-instruction"
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                  e.preventDefault()
-                  send()
-                }
-              }}
+              onKeyDown={onCtrlEnter}
               rows={4}
               placeholder="Ne değişsin? (örn. ceketi kırmızı yap · arka planı karlı dağ yap · tabeladaki yazıyı “MERHABA” yap)"
               className="pm-input text-sm resize-y"
             />
             {editSources.some((x) => x.kind === 'upload') && info?.allow_nsfw && (
               <span className="text-[11px]" style={{ color: 'var(--text-3)' }}>
-                Yüklenen görsellerde yetişkin içerik izni uygulanmaz.
+                Yüklenen görsellerden yetişkin içerik üretilemez.
+              </span>
+            )}
+          </>
+        ) : isVideoMode ? (
+          <>
+            {info && !videoAvailable && info.comfy_online && (
+              <span className="whitespace-pre-line break-words text-xs" style={{ color: 'var(--warning)' }}>
+                {videoBlockedReason}
+              </span>
+            )}
+            <textarea
+              id="studio-video-prompt"
+              aria-label="Video isteği"
+              value={videoPrompt}
+              onChange={(e) => setVideoPrompt(e.target.value)}
+              onKeyDown={onCtrlEnter}
+              rows={5}
+              placeholder="Videoda ne olsun? Hareketi, kamerayı ve sesi de tarif edebilirsin (örn. kedi pencereye atlıyor, kamera yavaşça yaklaşıyor, yağmur sesi) · Ctrl+Enter ile üret"
+              className="pm-input text-sm resize-y"
+            />
+            {videoFromImage && (
+              <div className="flex flex-col gap-1 text-xs" style={{ color: 'var(--text-2)' }}>
+                İlk kare (opsiyonel)
+                <span style={{ color: 'var(--text-3)' }}>Seçtiğin görsel videonun ilk karesi olur.</span>
+                <EditSourcePicker
+                  key="video"
+                  sources={videoSources}
+                  onChange={setVideoSources}
+                  max={1}
+                  badge="İlk kare"
+                  mainTitle="Videonun ilk karesi"
+                  galleryAction="Videoya dönüştür"
+                />
+              </div>
+            )}
+            {videoSource?.kind === 'upload' && info?.allow_nsfw && (
+              <span className="text-[11px]" style={{ color: 'var(--text-3)' }}>
+                Yüklenen görsellerden yetişkin içerik üretilemez.
               </span>
             )}
           </>
@@ -517,12 +678,7 @@ export default function StudioPage() {
         <textarea
           value={request}
           onChange={(e) => setRequest(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault()
-              send()
-            }
-          }}
+          onKeyDown={onCtrlEnter}
           rows={5}
           placeholder="Ne çizilsin? (Türkçe yazabilirsin · Ctrl+Enter ile üret)"
           className="pm-input text-sm resize-y"
@@ -558,7 +714,7 @@ export default function StudioPage() {
           {isEditMode ? 'Talimatı olduğu gibi kullan (LLM\'i atla)' : <>Promptu olduğu gibi kullan (LLM&apos;i atla)</>}
         </label>
 
-        {!isEditMode && (
+        {mode === 'generate' && (
         <>
 
         <div className="flex flex-col gap-1 text-xs" style={{ color: 'var(--text-2)' }}>
@@ -587,12 +743,34 @@ export default function StudioPage() {
         </>
         )}
 
+        {isVideoMode && videoDurations.length > 0 && (
+          <div className="flex flex-col gap-1 text-xs" style={{ color: 'var(--text-2)' }}>
+            Süre
+            <div className="flex gap-1" role="group" aria-label="Süre">
+              {videoDurations.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  aria-pressed={videoDuration === s}
+                  onClick={() => setDuration(s)}
+                  className="flex-1 rounded-lg py-1.5 text-sm cursor-pointer"
+                  style={videoDuration === s ? { background: 'var(--accent)', color: 'var(--accent-fg)', border: '1px solid transparent' } : field}
+                >
+                  {s} sn
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-col gap-1 text-xs" style={{ color: 'var(--text-2)' }}>
           Kalite
-          <div className="grid grid-cols-3 gap-1">
-            {QUALITIES.map((q) => {
-              const allowed = isEditMode ? editAvailable && editQualities.includes(q) : qualityAllowed(q)
-              const chosen = isEditMode ? editQuality : effectiveQuality
+          <div className={`grid gap-1 ${isVideoMode ? 'grid-cols-2' : 'grid-cols-3'}`}>
+            {(isVideoMode ? VIDEO_QUALITIES : QUALITIES).map((q) => {
+              const allowed = isVideoMode
+                ? videoAvailable && videoQualities.includes(q)
+                : isEditMode ? editAvailable && editQualities.includes(q) : qualityAllowed(q)
+              const chosen = isVideoMode ? videoQuality : isEditMode ? editQuality : effectiveQuality
               return (
                 <button
                   key={q}
@@ -612,9 +790,18 @@ export default function StudioPage() {
               Çıktı kaynağın en-boy oranını korur · Hızlı ~1 MP (~40 sn) · Kaliteli ~2.25 MP (~70 sn) · Maksimum ~4 MP (~2 dk)
             </span>
           )}
+          {isVideoMode && (
+            <span style={{ color: 'var(--text-3)' }}>
+              Video üretimi dakikalar sürer; uzun süre ve yüksek kalite daha çok bekletir.
+            </span>
+          )}
         </div>
 
-        {!isEditMode && (
+        {isVideoMode && videoSource ? (
+          <span className="text-xs" style={{ color: 'var(--text-3)' }}>
+            En-boy oranı ilk kare görselinden alınır.
+          </span>
+        ) : !isEditMode && (
 
         <div className="flex flex-col gap-1 text-xs" style={{ color: 'var(--text-2)' }}>
           En-boy
@@ -654,7 +841,7 @@ export default function StudioPage() {
           />
         </label>
 
-        {!isEditMode && (
+        {mode === 'generate' && (
         <div className="flex flex-col gap-1 text-xs" style={{ color: 'var(--text-2)' }}>
           <div className="flex items-center justify-between">
             LoRA ({loras.length}/3)
@@ -713,7 +900,7 @@ export default function StudioPage() {
           disabled={!canSend}
           className="pm-btn-primary py-2.5 text-sm"
         >
-          {isEditMode ? <><Pencil size={16} /> Düzenle</> : <><Wand2 size={16} /> Üret</>}
+          {isEditMode ? <><Pencil size={16} /> Düzenle</> : isVideoMode ? <><Clapperboard size={16} /> Video üret</> : <><Wand2 size={16} /> Üret</>}
         </button>
         {submit.isError && (
           <span className="text-xs" style={{ color: 'var(--error)' }}>
@@ -749,7 +936,7 @@ export default function StudioPage() {
         </div>
         {galleryQ.data && galleryQ.data.images.length === 0 && active.length === 0 && (
           <p className="text-sm" style={{ color: 'var(--text-3)' }}>
-            Henüz görsel yok.
+            Henüz görsel ya da video yok.
           </p>
         )}
       </div>
@@ -761,9 +948,15 @@ export default function StudioPage() {
           onClose={() => setSelected(null)}
           onRerun={(same) => rerun(selected, same)}
           onEdit={() => startEdit(selected)}
-          onDelete={() => remove.mutate(selected.id)}
-          rerunDisabled={submit.isPending || !info?.comfy_online}
+          onVideo={() => startVideo(selected)}
+          onDelete={() => remove.mutate(selected)}
+          rerunDisabled={
+            submit.isPending ||
+            !info?.comfy_online ||
+            (selected.mode === 'video' && (selected.sources?.length ? !videoFromImage : !videoAvailable))
+          }
           editDisabled={!editAvailable}
+          videoDisabled={!videoFromImage}
           deleting={remove.isPending}
           deleteFailed={remove.isError}
         />

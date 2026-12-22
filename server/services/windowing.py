@@ -27,9 +27,10 @@ def _content_with_attachments(m: dict) -> str:
     content = m["content"]
     for a in m.get("attachments", []):
         if a.get("type") == "generated_image":
-            # id: edit_image araci belirli bir onceki gorseli duzenleyebilsin.
+            # id: edit_image / generate_video belirli bir onceki gorseli kullanabilsin.
             _id = f" | id: {a['job_id']}" if a.get("job_id") else ""
-            content += f"\n\n[Üretilen görsel: {a.get('name', 'görsel')}{_id}]"
+            _kind = "video" if a.get("media") == "video" else "görsel"
+            content += f"\n\n[Üretilen {_kind}: {a.get('name', _kind)}{_id}]"
             continue
         name = a.get("name", "dosya")
         text = a.get("text", "")
@@ -38,7 +39,7 @@ def _content_with_attachments(m: dict) -> str:
         if nimg:
             parts.append(f"({nimg} gorsel ayrica goruntu olarak eklendi)")
         if a.get("edit_source"):
-            parts.append("(fotoğraf; edit_image ile düzenlenebilir)")
+            parts.append("(fotoğraf; edit_image ile düzenlenebilir, generate_video ile videoya dönüştürülebilir)")
         if text:
             parts.append("\n" + text)
         content += " ".join(parts)

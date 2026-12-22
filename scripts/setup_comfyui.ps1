@@ -1,4 +1,4 @@
-# ComfyUI portable + custom node'lar + modeller (~76 GB). Kullanim:
+# ComfyUI portable + custom node'lar + modeller (~76 GB; LTX-2.5 video modeli haric). Kullanim:
 #   powershell -ExecutionPolicy Bypass -File scripts\setup_comfyui.ps1 [-Root C:\AI]
 # Yeniden calistirmak guvenlidir: var olan arsiv/klasor/model dosyalari atlanir.
 param([string]$Root = "C:\AI")

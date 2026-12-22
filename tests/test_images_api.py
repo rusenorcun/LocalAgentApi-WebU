@@ -492,3 +492,18 @@ async def test_failed_job_frees_slot_and_reports_error_body(monkeypatch):
         b = (await c.post(GEN, json={"prompt": "x", "wait": True, "wait_timeout_s": 10})).json()
         assert b["status"] == "error" and "gpu patladi" in b["error"]
         assert (await c.post(GEN, json={"prompt": "y"})).status_code == 200      # slot serbest
+
+
+async def test_video_rows_are_invisible_to_the_api():
+    raw, user, *_ = await make_key()
+    rel, thumb, w, h = image_store.save_video(user.id, "vid1", b"MP4", big_png(64, 64))
+    async with database.async_session_maker() as s:
+        s.add(GeneratedImage(id="vid1", user_id=user.id, status="done", mode="video", preset="ltx25",
+                             duration_s=5, user_prompt="x", file_path=rel, thumb_path=thumb, width=w, height=h))
+        await s.commit()
+    base = "/api/v2/openai/v1/images"
+    async with client(raw) as c:
+        assert (await c.get(f"{base}/jobs/vid1")).status_code == 404
+        assert (await c.post(f"{base}/jobs/vid1/cancel")).status_code == 404
+        for v in ("full", "preview", "thumb"):
+            assert (await c.get(f"{base}/vid1/file?variant={v}")).status_code == 404

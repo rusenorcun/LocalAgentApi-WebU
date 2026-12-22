@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { fmtBytes, getStorage, type StorageReport } from '../../api/storage'
-import { getPresets } from '../../api/images'
+import { getPresets, VIDEO_PRESET } from '../../api/images'
 
 type Tab = 'comfy' | 'ollama' | 'presets' | 'images'
 const TABS: { id: Tab; label: string }[] = [
@@ -98,6 +98,22 @@ export default function StoragePage() {
     enabled: tab === 'presets',
     retry: false,
   })
+
+  // Video modeli presets listesinde yer almaz; durumu ayri alanlarla gelir.
+  const presetInfo = presetsQ.data
+  const presetCards = [
+    ...(presetInfo?.presets ?? []),
+    ...(presetInfo?.video_available === undefined
+      ? []
+      : [{
+          key: VIDEO_PRESET,
+          label: 'LTX-2.5 (video)',
+          description: 'Sesli video: metinden ya da görselden',
+          sensitive: false,
+          available_qualities: presetInfo.video_available ? (presetInfo.video_qualities ?? []) : [],
+          missing: presetInfo.video_missing ?? [],
+        }]),
+  ]
 
   if (q.isLoading) {
     return (
@@ -237,7 +253,7 @@ export default function StoragePage() {
               Yükleniyor…
             </div>
           )}
-          {presetsQ.data?.presets.map((p) => {
+          {presetCards.map((p) => {
             const ready = p.available_qualities.length > 0
             return (
               <div key={p.key} className="pm-card p-4">
@@ -274,7 +290,7 @@ export default function StoragePage() {
 
       {tab === 'images' && (
         <div className="pm-card p-4 text-sm tabular-nums" style={{ color: 'var(--text-2)' }}>
-          {d.images.count} görsel · {fmtBytes(d.images.size)} (önizleme ve küçük resimler dahil)
+          {d.images.count} görsel ve video · {fmtBytes(d.images.size)} (önizleme ve küçük resimler dahil)
         </div>
       )}
     </div>

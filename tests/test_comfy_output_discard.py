@@ -56,3 +56,14 @@ def test_discard_retries_when_file_is_locked(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "unlink", flaky)
     ComfyClient().discard_output({"filename": "img.png", "subfolder": "localagent", "type": "output"})
     assert calls["n"] == 2 and not f.exists()
+
+
+def test_discard_removes_mp4_and_poster(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "COMFY_OUTPUT_DIR", str(tmp_path))
+    d = tmp_path / "localagent"
+    d.mkdir()
+    c = ComfyClient()
+    for name in ("vid_00001_.mp4", "vid_poster_00001_.png"):
+        (d / name).write_bytes(b"x")
+        c.discard_output({"filename": name, "subfolder": "localagent", "type": "output"})
+    assert list(d.iterdir()) == []

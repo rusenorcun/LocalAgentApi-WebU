@@ -53,7 +53,13 @@ export async function uploadAsSource(file: File): Promise<EditSource | null> {
   }
 }
 
-function SourceTile({ src, main, onRemove }: { src: EditSource; main: boolean; onRemove: () => void }) {
+function SourceTile({ src, main, badge, title, onRemove }: {
+  src: EditSource
+  main: boolean
+  badge?: string
+  title: string
+  onRemove: () => void
+}) {
   const fetched = useSourceUrl(src.localUrl ? null : src)
   const url = src.localUrl ?? fetched
   return (
@@ -65,7 +71,7 @@ function SourceTile({ src, main, onRemove }: { src: EditSource; main: boolean; o
         width: main ? '100%' : 72,
         height: main ? 180 : 72,
       }}
-      title={main ? 'Düzenlenecek görsel' : 'Ek referans'}
+      title={title}
     >
       {url ? (
         <img src={url} alt="" className="h-full w-full object-contain" />
@@ -77,7 +83,7 @@ function SourceTile({ src, main, onRemove }: { src: EditSource; main: boolean; o
           className="absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[10px]"
           style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}
         >
-          Kaynak
+          {badge}
         </span>
       )}
       <button
@@ -94,13 +100,23 @@ function SourceTile({ src, main, onRemove }: { src: EditSource; main: boolean; o
   )
 }
 
-/** Duzenleme kaynaklari: ilk kaynak = duzenlenecek gorsel, digerleri ek referans (en fazla 2). */
+/** Duzenleme kaynaklari: ilk kaynak = duzenlenecek gorsel, digerleri ek referans (en fazla 2).
+ *  Video formu ayni secimi max=1 ile kullanir: tek kaynak ilk kare olur. */
 export function EditSourcePicker({
   sources,
   onChange,
+  max = MAX_EDIT_SOURCES,
+  badge = 'Kaynak',
+  mainTitle = 'Düzenlenecek görsel',
+  galleryAction = 'Düzenle',
 }: {
   sources: EditSource[]
   onChange: (next: EditSource[]) => void
+  max?: number
+  badge?: string
+  mainTitle?: string
+  /** Galeri penceresinde bu secimi dolduran dugmenin adi. */
+  galleryAction?: string
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
@@ -109,16 +125,19 @@ export function EditSourcePicker({
   latest.current = sources
 
   const addFiles = async (files: File[]) => {
-    const room = MAX_EDIT_SOURCES - latest.current.length
+    const room = max - latest.current.length
     if (room <= 0) {
-      toast(`En fazla ${MAX_EDIT_SOURCES} görsel kullanılabilir`, 'error')
+      toast(`En fazla ${max} görsel kullanılabilir`, 'error')
       return
     }
     setBusy(true)
     try {
       for (const f of files.slice(0, room)) {
         const s = await uploadAsSource(f)
-        if (s) onChange([...latest.current, s])
+        if (!s) continue
+        // Yukleme surerken baska bir gorsel eklenmis olabilir.
+        if (latest.current.length < max) onChange([...latest.current, s])
+        else if (s.localUrl) URL.revokeObjectURL(s.localUrl)
       }
     } finally {
       setBusy(false)
@@ -152,7 +171,7 @@ export function EditSourcePicker({
         ref={inputRef}
         type="file"
         accept={ACCEPT}
-        multiple
+        multiple={max > 1}
         hidden
         onChange={(e) => {
           const files = Array.from(e.target.files ?? [])
@@ -161,7 +180,7 @@ export function EditSourcePicker({
         }}
       />
       {main ? (
-        <SourceTile src={main} main onRemove={() => remove(0)} />
+        <SourceTile src={main} main badge={badge} title={mainTitle} onRemove={() => remove(0)} />
       ) : (
         <button
           type="button"
@@ -188,16 +207,16 @@ export function EditSourcePicker({
           <span>
             Görsel yükle, sürükle-bırak ya da yapıştır
             <br />
-            <span style={{ color: 'var(--text-3)' }}>veya galeriden bir görseli açıp “Düzenle”ye bas</span>
+            <span style={{ color: 'var(--text-3)' }}>veya galeriden bir görseli açıp “{galleryAction}” düğmesine bas</span>
           </span>
         </button>
       )}
-      {main && (
+      {main && max > 1 && (
         <div className="flex flex-wrap items-center gap-2">
           {refs.map((s, i) => (
-            <SourceTile key={`${s.kind}:${s.id}`} src={s} main={false} onRemove={() => remove(i + 1)} />
+            <SourceTile key={`${s.kind}:${s.id}`} src={s} main={false} title="Ek referans" onRemove={() => remove(i + 1)} />
           ))}
-          {sources.length < MAX_EDIT_SOURCES && (
+          {sources.length < max && (
             <button
               type="button"
               onClick={() => inputRef.current?.click()}

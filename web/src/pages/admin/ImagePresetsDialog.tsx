@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getImagePresetCatalog, setUserImagePresets, type AdminUserRow } from '../../api/adminImages'
+import { effectivePresets, getImagePresetCatalog, setUserImagePresets, type AdminUserRow } from '../../api/adminImages'
 import { toast } from '../../components/ui/Feedback'
 
 export default function ImagePresetsDialog({ user, onClose }: { user: AdminUserRow; onClose: () => void }) {
   const qc = useQueryClient()
   const catalogQ = useQuery({ queryKey: ['admin', 'image-presets'], queryFn: getImagePresetCatalog })
-  const [checked, setChecked] = useState<Set<string>>(new Set(user.effective_image_presets ?? []))
+  const [checked, setChecked] = useState<Set<string>>(new Set(effectivePresets(user)))
   const save = useMutation({
     mutationFn: (presets: string[] | null) => setUserImagePresets(user.id, presets),
     onSuccess: () => {
@@ -38,10 +38,10 @@ export default function ImagePresetsDialog({ user, onClose }: { user: AdminUserR
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="text-base font-semibold mb-1" style={{ color: 'var(--text)' }}>
-          Görsel modelleri — {user.username}
+          Görsel ve video modelleri — {user.username}
         </h2>
         <p className="text-xs mb-4" style={{ color: 'var(--text-3)' }}>
-          Bu kullanıcının hangi görsel modellerini kullanabileceğini belirler. Hassas modeller varsayılan olarak kapalıdır.
+          Bu kullanıcının hangi görsel ve video modellerini kullanabileceğini belirler. Hassas modeller varsayılan olarak kapalıdır.
         </p>
         {catalogQ.isLoading && (
           <div className="text-sm" style={{ color: 'var(--text-3)' }}>

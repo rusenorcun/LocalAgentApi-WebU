@@ -77,8 +77,8 @@ class User(Base):
     last_login_at = Column(DateTime(timezone=True), nullable=True)
     failed_attempts = Column(Integer, nullable=False, default=0)
     locked_until = Column(DateTime(timezone=True), nullable=True)
-    can_generate_images = Column(Boolean, nullable=False, default=False, server_default="0")
-    can_nsfw_images = Column(Boolean, nullable=False, default=False, server_default="0")
+    can_generate_images = Column(Boolean, nullable=False, default=True, server_default="1")
+    can_nsfw_images = Column(Boolean, nullable=False, default=False, server_default="0")  # artik okunmuyor: yalniz admin rolu (safety/permissions.py)
     allowed_image_presets = Column(Text, nullable=True)  # NULL=varsayilan kume, ''=hicbiri, 'a,b'=liste
 
     chats = relationship("Chat", back_populates="user", cascade="all, delete-orphan")
@@ -342,6 +342,7 @@ class GeneratedImage(Base):
     mode = Column(String(16), nullable=False, default="generate", server_default="generate")
     source_json = Column(Text, nullable=True)   # [{"kind": "image"|"upload", "id": ...}]
     parent_id = Column(String(36), nullable=True, index=True)  # duzenlenen GeneratedImage
+    duration_s = Column(Integer, nullable=True)  # mode='video': klip suresi (gorselde NULL)
 
 
 class ImageUpload(Base):
@@ -482,7 +483,7 @@ async def _add_missing_columns(conn) -> None:
         "ALTER TABLE models ADD COLUMN num_ctx INTEGER",
         "ALTER TABLE models ADD COLUMN num_gpu INTEGER",
         "ALTER TABLE models ADD COLUMN tune_auto BOOLEAN NOT NULL DEFAULT 1",
-        "ALTER TABLE users ADD COLUMN can_generate_images BOOLEAN NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN can_generate_images BOOLEAN NOT NULL DEFAULT 1",
         "ALTER TABLE users ADD COLUMN can_nsfw_images BOOLEAN NOT NULL DEFAULT 0",
         "ALTER TABLE users ADD COLUMN allowed_image_presets TEXT",
         "ALTER TABLE messages ADD COLUMN bookmarked BOOLEAN NOT NULL DEFAULT 0",
@@ -492,6 +493,7 @@ async def _add_missing_columns(conn) -> None:
         "ALTER TABLE generated_images ADD COLUMN mode VARCHAR(16) NOT NULL DEFAULT 'generate'",
         "ALTER TABLE generated_images ADD COLUMN source_json TEXT",
         "ALTER TABLE generated_images ADD COLUMN parent_id VARCHAR(36)",
+        "ALTER TABLE generated_images ADD COLUMN duration_s INTEGER",
     ):
         try:
             await conn.execute(text(ddl))

@@ -1270,7 +1270,7 @@ async def upload_file(
     if len(raw) > config.MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(status_code=413, detail=f"Dosya {config.MAX_UPLOAD_MB}MB sınırını aşıyor")
 
-    from ..services.image_perms import can_generate as _can_gen_img
+    from ..safety.permissions import can_generate as _can_gen_img
     _can_edit = bool(config.IMAGE_GEN_ENABLED and _can_gen_img(user))
 
     async def event_stream():
@@ -1312,8 +1312,8 @@ async def upload_file(
 
         text_content = res["text"]
         image_paths = res["image_paths"]
-        # Tek fotoğraf yüklemesi: orijinal dosya, sohbet ajanının edit_image
-        # aracı için düzenleme kaynağı olarak saklanır (model görsel
+        # Tek fotoğraf yüklemesi: orijinal dosya, sohbet ajanının edit_image /
+        # generate_video araçları için kaynak olarak saklanır (model görsel
         # yetenekli olmasa da "bunu düzenle" çalışsın).
         edit_source_path = res["stored_path"] if (res.get("is_image") and _can_edit) else None
         # Seçili model görsel yetenekli değilse görseller saklanmaz (başka bir

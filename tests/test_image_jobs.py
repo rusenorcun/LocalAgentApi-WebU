@@ -34,6 +34,12 @@ async def _jobs(monkeypatch):
     image_jobs._reset_for_tests()
 
 
+async def make_admin(user_id):
+    async with database.async_session_maker() as s:
+        (await s.get(User, user_id)).role = "admin"
+        await s.commit()
+
+
 async def wait_status(job_id, statuses=("done", "error", "cancelled"), timeout=3.0):
     loop = asyncio.get_running_loop()
     end = loop.time() + timeout
@@ -109,6 +115,7 @@ async def test_spec_is_rebuilt_from_row(monkeypatch, user_id):
     monkeypatch.setattr(image_jobs, "run_pipeline", fake_run)
     await image_jobs.start()
     from server.services.image_presets import LoraRef
+    await make_admin(user_id)
     jid = await image_jobs.enqueue(user_id=user_id, request="r", preset="qwen", quality="max",
                                    aspect="16:9", seed=5, loras=[LoraRef("a.safetensors", 0.5)],
                                    allow_nsfw=True, skip_craft=True, negative="ugly")
@@ -483,6 +490,7 @@ async def test_edit_job_loads_sources_and_records_lineage(monkeypatch, user_id):
 
     monkeypatch.setattr(image_jobs, "run_pipeline", fake_run)
     src = await _done_image(user_id)
+    await make_admin(user_id)
     await image_jobs.start()
     jid = await image_jobs.enqueue(user_id=user_id, request="kırmızı yap", quality="fast",
                                    mode="edit", allow_nsfw=True,
@@ -535,3 +543,96 @@ async def test_edit_job_with_foreign_or_missing_source_errors(monkeypatch, user_
         row = await wait_status(j)
         assert row.status == "error" and "bulunamadı" in row.error
     assert called == []
+
+
+# ── Video isleri ──────────────────────────────────────────────────────────────
+def _video_result(spec):
+    return image_pipeline.JobResult(preset="ltx25", quality=spec.quality, title="Klip",
+                                    final_prompt="A cat runs.", negative="", seed=4, width=64, height=64,
+                                    workflow={"1": {}}, png=png(), video=b"MP4", duration_s=spec.duration_s)
+
+
+@pytest.fixture
+async def video_env(monkeypatch, user_id):
+    """Yalniz video izni olan kullanici + yakalanan spec'ler."""
+    specs = []
+
+    async def fake_run(spec, **kw):
+        specs.append(spec)
+        return _video_result(spec)
+
+    monkeypatch.setattr(image_jobs, "run_pipeline", fake_run)
+    await _grant(user_id, "ltx25")
+    return specs
+
+
+async def _grant(user_id, presets):
+    async with database.async_session_maker() as s:
+        u = await s.get(User, user_id)
+        u.can_generate_images, u.allowed_image_presets = True, presets
+        await s.commit()
+
+
+async def test_video_only_user_can_run_video_and_result_is_saved(video_env, user_id):
+    await image_jobs.start()
+    jid = await image_jobs.enqueue(user_id=user_id, request="kedi", mode="video", quality="fast",
+                                   aspect="9:16", duration_s=10)
+    row = await wait_status(jid)
+    assert (row.status, row.mode, row.preset, row.duration_s, row.aspect) == ("done", "video", "ltx25", 10, "9:16")
+    assert row.file_path.endswith(".mp4") and row.thumb_path.endswith(".webp")
+    assert image_store.resolve(row.file_path).read_bytes() == b"MP4"
+    assert (video_env[0].mode, video_env[0].duration_s, video_env[0].sources) == ("video", 10, [])
+    # ayni kullanici gorsel uretemez
+    jid = await image_jobs.enqueue(user_id=user_id, request="kedi")
+    assert (await wait_status(jid)).error == "Hiçbir model için izniniz yok"
+
+
+async def test_video_without_permission_errors(video_env, user_id):
+    await _grant(user_id, "zimage")
+    await image_jobs.start()
+    row = await wait_status(await image_jobs.enqueue(user_id=user_id, request="x", mode="video"))
+    assert row.status == "error" and row.error == "Video modeli için izniniz yok" and video_env == []
+
+
+async def test_video_from_upload_drops_aspect_and_nsfw(video_env, user_id):
+    up = await _upload(user_id)
+    await image_jobs.start()
+    row = await wait_status(await image_jobs.enqueue(
+        user_id=user_id, request="x", mode="video", aspect="1:1", allow_nsfw=True,
+        sources=[{"kind": "upload", "id": up}]))
+    assert row.status == "done" and row.aspect is None and row.nsfw is False and row.duration_s == 5
+    assert video_env[0].allow_nsfw is False and len(video_env[0].sources) == 1
+
+
+async def test_video_row_cannot_be_a_source(video_env, user_id):
+    await _grant(user_id, None)
+    await image_jobs.start()
+    vid = await image_jobs.enqueue(user_id=user_id, request="x", mode="video")
+    assert (await wait_status(vid)).status == "done"
+    for mode in ("video", "edit"):
+        row = await wait_status(await image_jobs.enqueue(
+            user_id=user_id, request="y", mode=mode, sources=[{"kind": "image", "id": vid}]))
+        assert row.status == "error" and "Kaynak görsel" in row.error
+    assert len(video_env) == 1
+
+
+async def test_image_job_has_no_duration(user_id):
+    jid = await image_jobs.enqueue(user_id=user_id, request="x", duration_s=5)
+    async with database.async_session_maker() as s:
+        assert (await s.get(GeneratedImage, jid)).duration_s is None
+
+
+async def test_video_from_edited_upload_keeps_nsfw_off(video_env, user_id):
+    """Yuklenen fotograf -> duzenleme -> video zincirinde de yetiskin icerik kapali kalir."""
+    async with database.async_session_maker() as s:
+        s.add(GeneratedImage(id="edited", user_id=user_id, status="done", mode="edit", user_prompt="x",
+                             source_json='[{"kind": "upload", "id": "u1"}]'))
+        s.add(GeneratedImage(id="twice", user_id=user_id, status="done", mode="edit", user_prompt="x",
+                             source_json='[{"kind": "image", "id": "edited"}]'))
+        s.add(GeneratedImage(id="own", user_id=user_id, status="done", user_prompt="x"))
+        await s.commit()
+    for source, expected in (("edited", False), ("twice", False), ("own", True)):
+        jid = await image_jobs.enqueue(user_id=user_id, request="x", mode="video", allow_nsfw=True,
+                                       sources=[{"kind": "image", "id": source}])
+        async with database.async_session_maker() as s:
+            assert (await s.get(GeneratedImage, jid)).nsfw is expected

@@ -509,6 +509,8 @@ async def run_agent_turn(chat: dict, images: list[str] | None = None,
                 _label = "Web'de aranıyor: " + (_q[:60] or "?")
             elif name == "edit_image":
                 _label = "Görsel düzenleme hazırlanıyor"
+            elif name == "generate_video":
+                _label = "Video hazırlanıyor"
             else:
                 _label = f"Araç çalıştırılıyor: {name}"
             yield {"type": "status", "status": "searching", "message": _label}

@@ -17,3 +17,9 @@ def test_unchanged_without_images():
     assert _final_text("", []) == ""
     assert _final_text(None, []) == ""
     assert _final_text("merhaba", []) == "merhaba"
+
+
+def test_video_placeholder_only_when_all_cards_are_videos():
+    video = {"job_id": "v", "media": "video"}
+    assert _final_text("", [video]) == "Video hazırlanıyor."
+    assert _final_text("", [video, {"job_id": "i"}]) == _IMAGE_PLACEHOLDER

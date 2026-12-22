@@ -60,7 +60,7 @@ const TITLES: Record<string, [string, string]> = {
   models: ['Modeller', "Yerel LLM'lerini indir, yükle ve yönet"],
   storage: ['Modeller & Depolama', 'İndirilmiş modeller, disk kullanımı ve preset durumu'],
   mcp: ['MCP Server', 'Model Context Protocol sunucusu kurulumu ve araçlar'],
-  studio: ['Görsel Stüdyosu', 'Yerel görsel üretimi'],
+  studio: ['Görsel Stüdyosu', 'Yerel görsel ve video üretimi'],
   translate: ['Çeviri', 'Yerel modelle Türkçe, İngilizce ve diğer diller arası çeviri'],
   apikeys: ['API Bağlantıları', 'Ollama endpoint bağlantıları ve kişisel API anahtarları'],
   logs: ['Loglar', 'Sistem ve yönetim olayları'],

@@ -62,7 +62,7 @@ async def test_create_job_passes_effective_nsfw(client_as, monkeypatch):
         return "j1"
 
     monkeypatch.setattr(image_jobs, "enqueue", fake_enqueue)
-    u = await make_user("gen2", gen=True, nsfw=False)
+    u = await make_user("gen2", gen=True, nsfw=True)   # eski bayrak etkisiz
     async with client_as(u) as c:
         r = await c.post("/api/v2/images/jobs", json={
             "request": "kedi", "preset": "zimage", "quality": "max", "aspect": "3:4",
@@ -120,20 +120,17 @@ async def test_admin_sets_image_perms_and_me_reports(client_as):
     async with client_as(fresh) as c:
         me = (await c.get("/api/v2/auth/me")).json()
     assert me["can_generate_images"] is True and me["can_nsfw_images"] is False
+    # Kisiye ozel yetiskin icerik izni kaldirildi: sessizce yutulmaz
     async with client_as(admin) as c:
         r = await c.patch(f"/api/v2/admin/users/{target.id}/image-perms",
                           json={"can_nsfw_images": True})
-        assert r.status_code == 200
-    async with database.async_session_maker() as s:
-        fresh = await s.get(User, target.id)
-        assert fresh.can_generate_images is True and fresh.can_nsfw_images is True
-    async with client_as(fresh) as c:
+        assert r.status_code == 422
         me = (await c.get("/api/v2/auth/me")).json()
-    assert me["can_generate_images"] is True and me["can_nsfw_images"] is True
+    assert me["can_generate_images"] is True and me["can_nsfw_images"] is True   # admin rolu
     async with database.async_session_maker() as s:
         n = (await s.execute(select(func.count()).select_from(AuditLog)
                              .where(AuditLog.action == "admin_set_image_perms"))).scalar()
-    assert n == 2
+    assert n == 1
 
 
 async def test_image_perms_unknown_user_404_and_non_admin_403(client_as):
@@ -428,7 +425,7 @@ async def test_edit_job_requires_owned_sources(client_as, monkeypatch):
         return "e1"
 
     monkeypatch.setattr(image_jobs, "enqueue", fake_enqueue)
-    u = await make_user("ed1", gen=True, nsfw=True)
+    u = await make_user("ed1", role="admin")
     other = await make_user("ed1b", gen=True)
     await _done_row(u, "mine1")
     await _done_row(other, "theirs1")
@@ -472,3 +469,142 @@ async def test_presets_offline_reports_edit_unavailable(client_as):
         body = (await c.get("/api/v2/images/presets")).json()
     assert body["edit_available"] is False and body["edit_qualities"] == []
     assert all(p["supports_edit"] is False for p in body["presets"])
+
+
+# ── Video ─────────────────────────────────────────────────────────────────────
+MP4 = bytes(range(256)) * 8
+
+
+async def _video_row(user, job_id):
+    rel, thumb, w, h = image_store.save_video(user.id, job_id, MP4, _jpeg_png())
+    async with database.async_session_maker() as s:
+        s.add(GeneratedImage(id=job_id, user_id=user.id, status="done", quality="fast", mode="video",
+                             preset="ltx25", duration_s=5, user_prompt="k", file_path=rel,
+                             thumb_path=thumb, width=w, height=h))
+        await s.commit()
+
+
+def _capture(monkeypatch):
+    calls = []
+
+    async def fake_enqueue(**kw):
+        calls.append(kw)
+        return "v1"
+
+    monkeypatch.setattr(image_jobs, "enqueue", fake_enqueue)
+    return calls
+
+
+async def test_video_job_defaults_and_from_image(client_as, monkeypatch):
+    calls = _capture(monkeypatch)
+    u = await make_user("vj1", gen=True, presets="ltx25")   # yalniz video izni
+    await _done_row(u, "vsrc")
+    async with client_as(u) as c:
+        r = await c.post("/api/v2/images/jobs", json={"request": "kedi", "mode": "video", "aspect": "9:16"})
+        assert r.json() == {"job_id": "v1"}
+        r = await c.post("/api/v2/images/jobs", json={
+            "request": "x", "mode": "video", "quality": "fast", "duration_s": 10,
+            "sources": [{"kind": "image", "id": "vsrc"}]})
+        assert r.status_code == 200
+    a, b = calls
+    assert (a["mode"], a["duration_s"], a["quality"], a["aspect"], a["sources"]) == ("video", 5, "quality", "9:16", [])
+    assert (b["duration_s"], b["sources"]) == (10, [{"kind": "image", "id": "vsrc"}])
+    async with database.async_session_maker() as s:
+        logs = (await s.execute(select(AuditLog).where(AuditLog.action == "video_from_image"))).scalars().all()
+    assert [x.detail for x in logs] == ["image:vsrc"]
+
+
+async def test_video_job_validation_and_permission(client_as, monkeypatch):
+    calls = _capture(monkeypatch)
+    u = await make_user("vj2", gen=True)
+    other = await make_user("vj2b", gen=True)
+    denied = await make_user("vj2c", gen=True, presets="zimage")
+    for i in ("vs1", "vs2"):
+        await _done_row(u, i)
+    await _done_row(other, "vtheirs")
+    await _video_row(u, "vvid")
+
+    async def post(c, **kw):
+        return (await c.post("/api/v2/images/jobs", json={"request": "x", "mode": "video", **kw})).status_code
+
+    def src(*ids):
+        return [{"kind": "image", "id": i} for i in ids]
+
+    async with client_as(u) as c:
+        assert await post(c, quality="max") == 422
+        assert await post(c, duration_s=4) == 422
+        assert await post(c, sources=src("vs1", "vs2")) == 422
+        for bad in ("vtheirs", "vvid", "yok"):
+            assert await post(c, sources=src(bad)) == 404
+        assert await post(c, mode="edit", sources=src("vvid")) == 404
+    async with client_as(denied) as c:
+        assert await post(c) == 403
+    assert calls == []
+
+
+async def test_video_file_range_thumb_job_dict_and_delete(client_as):
+    u = await make_user("vf1", gen=True)
+    await _video_row(u, "vfile")
+    await _done_row(u, "vimg")
+    async with client_as(u) as c:
+        r = await c.get("/api/v2/images/vfile/file")
+        assert r.status_code == 200 and r.headers["content-type"] == "video/mp4" and r.content == MP4
+        assert r.headers["accept-ranges"] == "bytes"
+        r = await c.get("/api/v2/images/vfile/file", headers={"Range": "bytes=100-199"})
+        assert r.status_code == 206 and r.content == MP4[100:200]
+        assert r.headers["content-range"] == f"bytes 100-199/{len(MP4)}"
+        assert r.headers["content-type"] == "video/mp4"
+        t = await c.get("/api/v2/images/vfile/file?thumb=1")
+        assert t.headers["content-type"] == "image/webp" and t.content[:4] == b"RIFF"
+        jobs = {x["id"]: x for x in (await c.get("/api/v2/images")).json()["images"]}
+        assert (jobs["vfile"]["mode"], jobs["vfile"]["preset"], jobs["vfile"]["duration_s"]) == ("video", "ltx25", 5)
+        assert jobs["vimg"]["duration_s"] is None
+        assert (await c.delete("/api/v2/images/vfile")).status_code == 200
+    assert not image_store.resolve(f"images/{u.id}/vfile.mp4").exists()
+    assert not image_store.resolve(f"images/{u.id}/vfile.webp").exists()
+
+
+def _info_for(*workflows):
+    """Verilen graflardaki node'lari tanimlayan en kucuk object_info."""
+    return {n["class_type"]: {"input": {"required": {}}} for wf in workflows for n in wf.values()}
+
+
+class VideoComfy(MalformedComfy):
+    def __init__(self, info):
+        self.info = info
+
+    async def object_info(self):
+        return self.info
+
+
+async def test_presets_video_fields(client_as):
+    from server.services.video_presets import VIDEO_PRESETS
+    from server.services.workflow_builder import build_video
+    p = VIDEO_PRESETS["ltx25"]
+    text = build_video(p, "x", "", 832, 448, 121, 0)
+    image = build_video(p, "x", "", 832, 448, 121, 0, "x.png")
+    u = await make_user("vp1", gen=True, presets="ltx25")
+    denied = await make_user("vp2", gen=True, presets="zimage")
+
+    async def get(user, comfy):
+        images_router._info_cache.update(at=0.0, data=None)
+        async with client_as(user) as c:
+            app.dependency_overrides[images_router.get_comfy] = lambda: comfy
+            body = (await c.get("/api/v2/images/presets")).json()
+        images_router._info_cache.update(at=0.0, data=None)
+        return body
+
+    full = await get(u, VideoComfy(_info_for(image)))
+    assert full["presets"] == []            # video preseti gorsel listesine karismaz
+    assert full["video_available"] is True and full["video_from_image"] is True
+    assert full["video_qualities"] == ["fast", "quality"] and full["video_durations"] == [3, 5, 10]
+    assert full["video_missing"] == []
+    only_text = await get(u, VideoComfy(_info_for(text)))
+    assert only_text["video_available"] is True and only_text["video_from_image"] is False
+    broken = await get(u, VideoComfy({"UNETLoader": {"input": {"required": {}}}}))
+    assert broken["video_available"] is False and "Eksik node: SaveVideo" in broken["video_missing"]
+    off = await get(u, OfflineComfy())
+    assert off["video_available"] is False and off["video_missing"] == ["ComfyUI çevrimdışı"]
+    no = await get(denied, VideoComfy(_info_for(image)))
+    assert no["video_available"] is False and no["video_from_image"] is False
+    assert no["video_qualities"] == no["video_durations"] == no["video_missing"] == []

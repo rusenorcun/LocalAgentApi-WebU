@@ -244,3 +244,48 @@ def test_rows_are_sorted_largest_first(tmp_path):
         p.write_bytes(b"x" * n)
     rep = sr.build_report(comfy_dir=tmp_path, comfy_names=None, ollama_tags=[], ollama_ps=[], images_dir=tmp_path / "n")
     assert [r["name"] for r in rep["comfy"]] == ["b.safetensors", "c.safetensors", "a.safetensors"]
+
+
+def test_video_model_files_and_mp4s_are_counted(tmp_path, monkeypatch):
+    from server.services.video_presets import VIDEO_PRESETS
+    v = VIDEO_PRESETS["ltx25"]
+    files = [f"diffusion_models/{v.unet}", f"text_encoders/{v.text_encoder}", f"vae/{v.video_vae}",
+             f"vae/{v.audio_vae}", f"latent_upscale_models/{v.upscaler}"]
+    import json
+    manifest = {f["dest"]: f for f in json.loads(sr._MANIFEST.read_text("utf-8"))["files"]}
+    for f in files:
+        # lisans onayli ve ~40 GB: varsayilan kurulum indirmemeli
+        assert manifest[f]["presets"] == ["ltx25"] and manifest[f]["optional"] is True
+    monkeypatch.setattr(sr, "_MANIFEST", tmp_path / "yok.json")
+    exp = sr.expected_files()
+    assert all(exp[f] == ["ltx25"] for f in files)
+    assert "latent_upscale_models" in sr._API_FOLDERS
+    (tmp_path / "1").mkdir()
+    for name in ("a.png", "b.mp4", "b.webp"):
+        (tmp_path / "1" / name).write_bytes(b"x")
+    assert sr._scan_images(tmp_path) == (2, 3)
+
+
+@pytest.mark.parametrize("argv,video", [([], False), (["--only", "zimage"], False),
+                                        (["--only", "ltx25"], True), (["--check"], True)])
+def test_downloader_skips_optional_models_by_default(monkeypatch, tmp_path, argv, video):
+    import importlib.util
+    import sys
+    pytest.importorskip("huggingface_hub")
+    path = sr.config.BASE_DIR / "scripts" / "download_comfy_models.py"
+    spec = importlib.util.spec_from_file_location("dl_models", path)
+    dl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dl)
+    repos = []
+
+    def fake_download(repo_id, filename, local_dir):
+        repos.append(repo_id)
+        p = local_dir / "f"
+        p.write_bytes(b"x")
+        return str(p)
+
+    monkeypatch.setattr(dl, "hf_hub_download", fake_download)
+    monkeypatch.setattr(dl, "list_repo_files", lambda repo: repos.append(repo) or [])
+    monkeypatch.setattr(sys, "argv", ["x", "--comfy-root", str(tmp_path), *argv])
+    dl.main()
+    assert ("Lightricks/LTX-2.5" in repos) is video and "lokCX/4x-Ultrasharp" in repos

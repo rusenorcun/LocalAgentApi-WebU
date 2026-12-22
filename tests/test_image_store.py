@@ -146,3 +146,22 @@ def test_read_png_flattens_alpha_to_rgb():
     rel, _, _ = _store.save_upload(1, "u6", _img_bytes("PNG", mode="RGBA"))
     with _Image.open(_io.BytesIO(_store.read_png(rel))) as im:
         assert im.mode == "RGB" and im.format == "PNG"
+
+
+def test_save_video_writes_mp4_and_poster_thumb_and_delete_removes_both():
+    rel, thumb, w, h = _store.save_video(1, "v1", b"MP4DATA", _img_bytes("PNG", size=(832, 448)))
+    assert (rel, thumb, w, h) == ("images/1/v1.mp4", "images/1/v1.webp", 832, 448)
+    assert _store.resolve(rel).read_bytes() == b"MP4DATA"
+    with _Image.open(_store.resolve(thumb)) as im:
+        assert im.format == "WEBP" and max(im.size) <= _store.THUMB_EDGE
+    for fn in (_store.ensure_preview, _store.read_png):
+        with _pytest.raises(ValueError):
+            fn(rel)
+    _store.delete(rel, thumb)
+    assert not _store.resolve(rel).exists() and not _store.resolve(thumb).exists()
+
+
+def test_save_video_with_broken_poster_leaves_no_mp4():
+    with _pytest.raises(OSError):
+        _store.save_video(1, "v2", b"MP4DATA", b"bozuk")
+    assert not _store.resolve("images/1/v2.mp4").exists()

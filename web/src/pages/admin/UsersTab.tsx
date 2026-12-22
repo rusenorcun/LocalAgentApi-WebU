@@ -8,13 +8,12 @@ import {
   LogOut,
   Image as ImageIcon,
   ImageOff,
-  Flame,
-  Snowflake,
   Boxes,
   UserPlus,
   X,
 } from 'lucide-react'
 import { api } from '../../api/client'
+import { effectivePresets } from '../../api/adminImages'
 import ImagePresetsDialog from './ImagePresetsDialog'
 import { confirmDialog, toast } from '../../components/ui/Feedback'
 
@@ -25,7 +24,7 @@ export default function UsersTab() {
   const [newUsername, setNewUsername] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [newRole, setNewRole] = useState<'user' | 'admin'>('user')
-  const [newCanImages, setNewCanImages] = useState(false)
+  const [newCanImages, setNewCanImages] = useState(true)
   const [createErr, setCreateErr] = useState('')
 
   const { data, isLoading } = useQuery({
@@ -43,7 +42,7 @@ export default function UsersTab() {
       setNewUsername('')
       setNewPassword('')
       setNewRole('user')
-      setNewCanImages(false)
+      setNewCanImages(true)
       setCreateErr('')
     },
     onError: (err: any) => {
@@ -73,7 +72,7 @@ export default function UsersTab() {
   })
 
   const setImagePerms = useMutation({
-    mutationFn: ({ id, ...body }: { id: number; can_generate_images?: boolean; can_nsfw_images?: boolean }) =>
+    mutationFn: ({ id, ...body }: { id: number; can_generate_images?: boolean }) =>
       api.patch(`/api/v2/admin/users/${id}/image-perms`, body),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin', 'users'] })
@@ -208,7 +207,7 @@ export default function UsersTab() {
                 checked={newCanImages}
                 onChange={(e) => setNewCanImages(e.target.checked)}
               />
-              Görsel üretim izni (ComfyUI)
+              Görsel ve video üretim izni (ComfyUI)
             </label>
             <div className="flex items-center gap-2">
               <button
@@ -263,7 +262,7 @@ export default function UsersTab() {
                   {u.username}
                   {u.role !== 'admin' && u.can_generate_images && (
                     <div className="flex gap-1 flex-wrap mt-1">
-                      {(u.effective_image_presets ?? []).map((k: string) => (
+                      {effectivePresets(u).map((k: string) => (
                         <span
                           key={k}
                           className="text-[10px] px-1.5 py-0.5 rounded-full font-normal"
@@ -276,7 +275,7 @@ export default function UsersTab() {
                           {k}
                         </span>
                       ))}
-                      {(u.effective_image_presets ?? []).length === 0 && (
+                      {effectivePresets(u).length === 0 && (
                         <span className="text-[10px] font-normal" style={{ color: 'var(--error)' }}>
                           model yok
                         </span>
@@ -338,21 +337,12 @@ export default function UsersTab() {
                       <>
                         <ActionBtn
                           icon={u.can_generate_images ? <ImageIcon size={14} /> : <ImageOff size={14} />}
-                          title={u.can_generate_images ? 'Görsel üretim: açık (kapat)' : 'Görsel üretim: kapalı (aç)'}
+                          title={u.can_generate_images ? 'Görsel ve video üretimi: açık (kapat)' : 'Görsel ve video üretimi: kapalı (aç)'}
                           onClick={() => setImagePerms.mutate({ id: u.id, can_generate_images: !u.can_generate_images })}
                         />
                         <ActionBtn
-                          icon={u.can_nsfw_images ? <Flame size={14} /> : <Snowflake size={14} />}
-                          title={
-                            u.can_nsfw_images
-                              ? 'Yetişkin içerik: açık (kapat)'
-                              : 'Yetişkin içerik: kapalı (aç)'
-                          }
-                          onClick={() => setImagePerms.mutate({ id: u.id, can_nsfw_images: !u.can_nsfw_images })}
-                        />
-                        <ActionBtn
                           icon={<Boxes size={14} />}
-                          title="Görsel modelleri"
+                          title="Görsel ve video modelleri"
                           onClick={() => setPresetUser(u)}
                         />
                       </>

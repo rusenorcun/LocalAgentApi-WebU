@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_alembic_has_single_head():
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["a3b4c5d6e7f8"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["c5d6e7f8a9b0"]
 
 
 async def test_add_missing_columns_adds_allowed_image_presets(tmp_path):
@@ -64,17 +64,17 @@ def test_upgrade_keeps_existing_users_and_downgrade_is_lossless(tmp_path):
     assert "allowed_image_presets" not in _cols(db)
     con = sqlite3.connect(db)
     con.execute("INSERT INTO users (username, pass_hash, role, failed_attempts, can_generate_images, can_nsfw_images) "
-                "VALUES ('eski', 'x', 'user', 0, 1, 0)")
+                "VALUES ('eski', 'x', 'user', 0, 1, 0), ('kapali', 'x', 'user', 0, 0, 0)")
     con.commit()
     con.close()
     command.upgrade(cfg, "head")
     con = sqlite3.connect(db)
-    assert con.execute("SELECT username, can_generate_images, allowed_image_presets FROM users").fetchall() == [("eski", 1, None)]
+    assert con.execute("SELECT username, can_generate_images, allowed_image_presets FROM users").fetchall() == [("eski", 1, None), ("kapali", 1, None)]   # uretim herkese acilir
     con.close()
     command.downgrade(cfg, "d1e2f3a4b5c6")
     assert "allowed_image_presets" not in _cols(db)
     con = sqlite3.connect(db)
-    assert con.execute("SELECT username, can_generate_images FROM users").fetchall() == [("eski", 1)]
+    assert con.execute("SELECT username, can_generate_images FROM users").fetchall() == [("eski", 1), ("kapali", 1)]
     con.close()
 
 
@@ -106,3 +106,22 @@ def test_image_editing_migration_adds_columns_and_uploads_table(tmp_path):
     assert "mode" not in _cols(db, "generated_images")
     tables = {r[0] for r in sqlite3.connect(db).execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert "image_uploads" not in tables
+
+
+def test_video_migration_is_idempotent_and_reversible(tmp_path):
+    import sqlite3
+    from alembic import command
+    db = tmp_path / "video.db"
+    command.upgrade(_cfg(db), "a3b4c5d6e7f8")
+    assert "duration_s" not in _cols(db, "generated_images")
+    # init_db'nin additive ALTER'i migration'dan once calismis olabilir
+    con = sqlite3.connect(db)
+    con.execute("ALTER TABLE generated_images ADD COLUMN duration_s INTEGER")
+    con.commit()
+    con.close()
+    command.upgrade(_cfg(db), "head")
+    assert "duration_s" in _cols(db, "generated_images")
+    command.downgrade(_cfg(db), "a3b4c5d6e7f8")
+    assert "duration_s" not in _cols(db, "generated_images")
+    command.upgrade(_cfg(db), "head")
+    assert "duration_s" in _cols(db, "generated_images")

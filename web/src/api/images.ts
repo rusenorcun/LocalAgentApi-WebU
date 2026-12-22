@@ -1,6 +1,9 @@
 import { api } from './client'
 
 export type PresetKey = 'zimage' | 'qwen' | 'qwen21'
+// Video modeli yalnız iş nesnelerinde görünür; görsel preseti olarak seçilemez.
+export const VIDEO_PRESET = 'ltx25'
+export type JobPresetKey = PresetKey | typeof VIDEO_PRESET
 export type Quality = 'fast' | 'quality' | 'max'
 export type Aspect = '1:1' | '3:4' | '4:3' | '16:9' | '9:16'
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
@@ -13,21 +16,25 @@ export interface PresetInfo {
 export interface PresetsResponse {
   comfy_online: boolean; allow_nsfw: boolean; presets: PresetInfo[]; loras: string[]
   edit_available?: boolean; edit_qualities?: Quality[]
+  // Video alanları: eski sunucu göndermeyebilir.
+  video_available?: boolean; video_from_image?: boolean; video_qualities?: Quality[]
+  video_durations?: number[]; video_missing?: string[]
 }
-export type JobMode = 'generate' | 'edit'
+export type JobMode = 'generate' | 'edit' | 'video'
 export interface SourceRef { kind: 'image' | 'upload'; id: string }
 export interface ImageJob {
-  id: string; status: JobStatus; preset: PresetKey | null; quality: Quality; aspect: Aspect | null
+  id: string; status: JobStatus; preset: JobPresetKey | null; quality: Quality; aspect: Aspect | null
   title: string | null; user_prompt: string; final_prompt: string | null; negative_prompt: string | null
   seed: number | null; width: number | null; height: number | null; loras: LoraRef[]
   error: string | null; elapsed_ms: number | null; created_at: string | null; finished_at: string | null
   chat_id: string | null; stage?: string | null; progress?: number | null
   mode?: JobMode; parent_id?: string | null; sources?: SourceRef[]
+  duration_s?: number | null
 }
 export interface JobRequest {
   request: string; preset?: PresetKey | 'auto'; quality?: Quality; aspect?: Aspect | null
   seed?: number | null; loras?: LoraRef[]; skip_craft?: boolean; negative?: string | null; chat_id?: string | null
-  mode?: JobMode; sources?: SourceRef[]
+  mode?: JobMode; sources?: SourceRef[]; duration_s?: number
 }
 export interface UploadResult { upload_id: string; width: number; height: number }
 export const MAX_EDIT_SOURCES = 3
@@ -37,6 +44,10 @@ export const ASPECTS: Aspect[] = ['1:1', '3:4', '4:3', '16:9', '9:16']
 export const STAGE_LABELS: Record<string, string> = {
   queued: 'Sırada', prompt: 'Talimat/prompt yazılıyor', waiting_gpu: 'GPU bekleniyor', rendering: 'Çiziliyor',
 }
+export const stageLabel = (job: ImageJob) =>
+  job.mode === 'video' && job.stage === 'rendering'
+    ? 'Video üretiliyor'
+    : (STAGE_LABELS[job.stage ?? 'queued'] ?? 'Hazırlanıyor')
 export const isTerminal = (s: JobStatus) => s === 'done' || s === 'error' || s === 'cancelled'
 
 export const getPresets = () => api.get<PresetsResponse>('/api/v2/images/presets').then((r) => r.data)
@@ -46,9 +57,10 @@ export const cancelJob = (id: string) => api.post<{ cancelled: boolean }>(`/api/
 export const listImages = (limit = 60, offset = 0) =>
   api.get<{ images: ImageJob[] }>(`/api/v2/images?limit=${limit}&offset=${offset}`).then((r) => r.data)
 export const deleteImage = (id: string) => api.delete(`/api/v2/images/${id}`)
-// <img> Bearer header gonderemez: dosya blob olarak cekilip object URL yapilir.
-export const fetchImageBlob = (id: string, thumb = false) =>
-  api.get<Blob>(`/api/v2/images/${id}/file${thumb ? '?thumb=1' : ''}`, { responseType: 'blob' }).then((r) => r.data)
+// <img>/<video> Bearer header gonderemez: dosya blob olarak cekilip object URL yapilir.
+// Buyuk MP4 icin zaman asimi yok (axios varsayilani 0); signal yarim kalan indirmeyi keser.
+export const fetchImageBlob = (id: string, thumb = false, signal?: AbortSignal) =>
+  api.get<Blob>(`/api/v2/images/${id}/file${thumb ? '?thumb=1' : ''}`, { responseType: 'blob', signal }).then((r) => r.data)
 export const uploadSource = (file: File) => {
   const fd = new FormData()
   fd.append('file', file)

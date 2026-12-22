@@ -4,15 +4,16 @@ from __future__ import annotations
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import auth_v2, config, settings
 from ..auth_v2 import require_admin, audit
 from ..database import AuditLog, Chat, Message, Session, User, get_session
-from ..services.image_perms import allowed_presets, serialize_presets
+from ..safety.permissions import allowed_presets, serialize_presets, video_granted
 from ..services.image_presets import PRESETS, SENSITIVE_PRESETS
+from ..services.video_presets import VIDEO_PRESET, VIDEO_PRESETS
 from ..services.text_utils import valid_username
 
 router = APIRouter(prefix="/api/v2/admin", tags=["admin"])
@@ -25,6 +26,11 @@ def _utcnow() -> datetime:
 def _raw_presets(u: User) -> list[str] | None:
     raw = u.allowed_image_presets
     return None if raw is None else [x.strip() for x in raw.split(",") if x.strip()]
+
+
+def _effective_presets(u: User) -> list[str]:
+    """Izin penceresinin isaretli gosterecegi modeller: gorsel presetleri + (izinliyse) video."""
+    return [*allowed_presets(u), *([VIDEO_PRESET] if video_granted(u) else [])]
 
 
 def _presets_label(raw: str | None) -> str:
@@ -44,9 +50,8 @@ def _user_dict(u: User, active_sessions: int = 0) -> dict:
         "failed_attempts": u.failed_attempts,
         "active_sessions": active_sessions,
         "can_generate_images": bool(u.can_generate_images),
-        "can_nsfw_images": bool(u.can_nsfw_images),
         "allowed_image_presets": _raw_presets(u),
-        "effective_image_presets": list(allowed_presets(u)),
+        "effective_image_presets": _effective_presets(u),
     }
 
 
@@ -76,7 +81,7 @@ class AdminCreateUser(BaseModel):
     username: str
     password: str
     role: str = "user"
-    can_generate_images: bool = False
+    can_generate_images: bool = True
 
 
 @router.post("/users")
@@ -137,8 +142,10 @@ async def set_role(
 
 
 class ImagePermsPatch(BaseModel):
+    # Bilinmeyen alan (or. kaldirilan can_nsfw_images) sessizce yutulmaz: 422.
+    model_config = ConfigDict(extra="forbid")
+
     can_generate_images: bool | None = None
-    can_nsfw_images: bool | None = None
     # Alan hic gonderilmezse dokunulmaz; null = varsayilana don; liste = tam izin kumesi.
     allowed_image_presets: list[str] | None = None
 
@@ -156,36 +163,33 @@ async def set_image_perms(
         raise HTTPException(status_code=404, detail="Kullanıcı bulunamadı")
     preset_change = "allowed_image_presets" in body.model_fields_set
     if preset_change and body.allowed_image_presets is not None:
-        unknown = [k for k in body.allowed_image_presets if k not in PRESETS]
+        unknown = [k for k in body.allowed_image_presets if k not in PRESETS and k not in VIDEO_PRESETS]
         if unknown:
             raise HTTPException(status_code=422, detail=f"Bilinmeyen model: {', '.join(unknown)}")
     old_presets = target.allowed_image_presets
     if body.can_generate_images is not None:
         target.can_generate_images = body.can_generate_images
-    if body.can_nsfw_images is not None:
-        target.can_nsfw_images = body.can_nsfw_images
     if preset_change:
         target.allowed_image_presets = (
             None if body.allowed_image_presets is None else serialize_presets(body.allowed_image_presets))
     await db.commit()
     await audit("admin_set_image_perms", user_id=admin.id, username=admin.username,
-                detail=f"{target.username}: gen={target.can_generate_images} nsfw={target.can_nsfw_images}")
+                detail=f"{target.username}: gen={target.can_generate_images}")
     if preset_change:
         await audit("admin_set_image_presets", user_id=admin.id, username=admin.username,
                     detail=f"{target.username}: {_presets_label(old_presets)} → "
                            f"{_presets_label(target.allowed_image_presets)}")
     return {"username": target.username,
             "can_generate_images": bool(target.can_generate_images),
-            "can_nsfw_images": bool(target.can_nsfw_images),
             "allowed_image_presets": _raw_presets(target),
-            "effective_image_presets": list(allowed_presets(target))}
+            "effective_image_presets": _effective_presets(target)}
 
 
 @router.get("/image-presets")
 async def image_preset_catalog(admin: User = Depends(require_admin)):
     """Statik preset katalogu (ComfyUI'dan bagimsiz): Admin > Kullanicilar > Modeller penceresi."""
     return [{"key": p.key, "label": p.label, "sensitive": p.key in SENSITIVE_PRESETS}
-            for p in PRESETS.values()]
+            for p in (*PRESETS.values(), *VIDEO_PRESETS.values())]
 
 
 @router.post("/users/{user_id}/unlock")

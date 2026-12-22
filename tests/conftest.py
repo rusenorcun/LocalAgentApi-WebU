@@ -40,13 +40,25 @@ async def _schema():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _content_check(monkeypatch):
+    """Anlam denetimi gercek Ollama'ya gitmesin (kendi testleri: test_safety.py)."""
+    from server.safety import classifier
+
+    async def harmless(text, **kw):
+        return classifier.Verdict(sexual=False, minor=False)
+
+    monkeypatch.setattr(classifier, "classify", harmless)
+
+
 @pytest.fixture
 def sensitive_qwen21(monkeypatch):
     """Gercek SENSITIVE_PRESETS su an bos; admin-onayi mekanizmasini test etmek
     icin qwen21'i gecici olarak hassas say."""
     from server.routers import admin as admin_router
     from server.routers import images as images_router
-    from server.services import image_perms, image_presets
-    for mod in (image_presets, image_perms, images_router, admin_router):
+    from server.safety import permissions
+    from server.services import image_presets
+    for mod in (image_presets, permissions, images_router, admin_router):
         monkeypatch.setattr(mod, "SENSITIVE_PRESETS", ("qwen21",))
     return ("qwen21",)

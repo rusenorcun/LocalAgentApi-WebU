@@ -57,12 +57,15 @@ def _now():
 
 
 _IMAGE_PLACEHOLDER = "Görsel hazırlanıyor."
+_VIDEO_PLACEHOLDER = "Video hazırlanıyor."
 
 
 def _final_text(text: str | None, turn_images: list) -> str:
     """Gorsel karti olan turda metin bossa bile asistan mesaji kaydedilsin diye
     kisa bir yer tutucu dondurur; gorsel yoksa metni oldugu gibi birakir."""
     if turn_images and not (text or "").strip():
+        if all(x.get("media") == "video" for x in turn_images):
+            return _VIDEO_PLACEHOLDER
         return _IMAGE_PLACEHOLDER
     return text or ""
 
@@ -143,7 +146,7 @@ async def run_generation(
     is_first_turn: bool,
     compaction_history: dict,
     chat_snapshot: dict,      # chat_dict: mesaj penceresi (kompaktlama öncesi)
-    edit_source_path: Optional[str] = None,  # bu mesaja eklenen fotoğraf (edit_image kaynağı)
+    edit_source_path: Optional[str] = None,  # bu mesaja eklenen fotoğraf (edit_image / generate_video kaynağı)
 ) -> None:
     """Arka planda AI yanıtı üret ve DB'ye kaydet.
 
@@ -446,9 +449,10 @@ async def run_generation(
                 })
 
             # Gorsel araci yalniz yetkili kullaniciya sunulur (commit'ten ONCE oku).
-            from ..services.image_perms import can_generate as _can_gen_img
+            from ..safety.permissions import can_generate as _can_gen_img, can_use_video
             _owner = await db.get(User, c.user_id)
             _img_ok = bool(config.IMAGE_GEN_ENABLED and _owner and _can_gen_img(_owner))
+            _video_ok = _img_ok and can_use_video(_owner)
 
             # Uzun üretim boyunca DB transaction'ı AÇIK tutma: tüm okumalar
             # bitti — commit ile okuma transaction'ını kapat. (expire_on_commit
@@ -467,8 +471,10 @@ async def run_generation(
             if tool_mode:
                 from ..tools import REGISTRY as _REG, ollama_tools_payload
                 # Yetkisiz kullaniciya gorsel araclari hic sunulmaz (iki dalda da).
-                _allowed = None if _img_ok else [
-                    n for n in _REG if n not in ("generate_image", "edit_image")]
+                _hidden = set() if _img_ok else {"generate_image", "edit_image"}
+                if not _video_ok:
+                    _hidden.add("generate_video")
+                _allowed = [n for n in _REG if n not in _hidden] if _hidden else None
                 if use_web:
                     # 🌟 Buton acik: yalniz web_search sunulur (odakli, ucuz
                     # arac seti) + "once ara" ipucu. Sorguyu model secer.
@@ -630,7 +636,9 @@ async def run_generation(
                 ),
                 attachments_json=(
                     json.dumps([{"type": "generated_image", "job_id": x["job_id"],
-                                 "name": x.get("title") or "Görsel"} for x in turn_images],
+                                 "name": x.get("title") or "Görsel",
+                                 **({"media": x["media"]} if x.get("media") else {})}
+                                for x in turn_images],
                                ensure_ascii=False)
                     if turn_images else None
                 ),

@@ -14,7 +14,7 @@ from ..auth_v2 import (
     current_user, get_refresh_cookie, set_refresh_cookie,
 )
 from ..database import User, get_session
-from ..services.image_perms import can_generate, can_nsfw
+from ..safety.permissions import can_generate, can_nsfw
 
 router = APIRouter(prefix="/api/v2/auth", tags=["auth"])
 

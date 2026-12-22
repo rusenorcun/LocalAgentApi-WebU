@@ -1,4 +1,5 @@
-"""Uretilen gorsellerin diskte saklanmasi: DATA_DIR/images/<user_id>/<job_id>.png + .webp"""
+"""Uretilen gorsellerin diskte saklanmasi: DATA_DIR/images/<user_id>/<job_id>.png + .webp
+(videoda <job_id>.mp4 + kapak karesinden .webp)"""
 import io
 import os
 import uuid
@@ -16,19 +17,39 @@ def _root() -> Path:
     return config.IMAGES_DIR
 
 
+def _save_thumb(png: bytes, tp: Path) -> tuple[int, int]:
+    with Image.open(io.BytesIO(png)) as im:
+        size = im.size
+        thumb = im.convert("RGB")
+        thumb.thumbnail((THUMB_EDGE, THUMB_EDGE))
+        thumb.save(tp, "WEBP", quality=82)
+    return size
+
+
 def save(user_id: int, job_id: str, png: bytes) -> tuple[str, str, int, int]:
     d = _root() / str(int(user_id))
     d.mkdir(parents=True, exist_ok=True)
     p = d / f"{job_id}.png"
     p.write_bytes(png)
     tp = d / f"{job_id}.webp"
-    with Image.open(io.BytesIO(png)) as im:
-        w, h = im.size
-        thumb = im.convert("RGB")
-        thumb.thumbnail((THUMB_EDGE, THUMB_EDGE))
-        thumb.save(tp, "WEBP", quality=82)
+    w, h = _save_thumb(png, tp)
     return (p.relative_to(config.DATA_DIR).as_posix(),
             tp.relative_to(config.DATA_DIR).as_posix(), w, h)
+
+
+def save_video(user_id: int, job_id: str, mp4: bytes, poster_png: bytes) -> tuple[str, str, int, int]:
+    """MP4'u ve kapak karesinden webp kucuk gorseli yazar; w/h kapaktan okunur."""
+    d = _root() / str(int(user_id))
+    d.mkdir(parents=True, exist_ok=True)
+    p, tp = d / f"{job_id}.mp4", d / f"{job_id}.webp"
+    w, h = _save_thumb(poster_png, tp)   # once kapak: bozuksa sahipsiz MP4 kalmaz
+    p.write_bytes(mp4)
+    return (p.relative_to(config.DATA_DIR).as_posix(),
+            tp.relative_to(config.DATA_DIR).as_posix(), w, h)
+
+
+def is_video(rel: str | None) -> bool:
+    return bool(rel) and rel.lower().endswith(".mp4")
 
 
 def resolve(rel: str) -> Path:
@@ -40,6 +61,8 @@ def resolve(rel: str) -> Path:
 
 def ensure_preview(rel_png: str) -> Path:
     """Dis istemciler icin hafif onizleme (<job>.preview.webp). Ilk istekte uretilir, sonra onbellekten gelir."""
+    if is_video(rel_png):
+        raise ValueError("video icin gorsel onizlemesi uretilmez")
     src = resolve(rel_png)
     dst = src.with_suffix(".preview.webp")
     if dst.exists():
@@ -110,6 +133,8 @@ def save_upload(user_id: int, upload_id: str, data: bytes) -> tuple[str, int, in
 
 def read_png(rel: str) -> bytes:
     """Kaynak gorseli PNG olarak dondurur (alfa kanali beyaz zemine yatirilir)."""
+    if is_video(rel):
+        raise ValueError("video kaynak gorsel olamaz")
     p = resolve(rel)
     with Image.open(p) as im:
         if im.mode in ("RGBA", "LA", "P"):

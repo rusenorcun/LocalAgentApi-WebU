@@ -9,12 +9,13 @@ import httpx
 from .. import config
 from .comfy_client import ComfyClient, ComfyError
 from .image_presets import PRESETS
+from .video_presets import VIDEO_PRESETS
 
 log = logging.getLogger(__name__)
 
 _GB = 1024 ** 3
 _MANIFEST = config.BASE_DIR / "scripts" / "comfy_models.json"
-_API_FOLDERS = ("diffusion_models", "text_encoders", "vae", "loras")
+_API_FOLDERS = ("diffusion_models", "text_encoders", "vae", "loras", "latent_upscale_models")
 # ComfyUI'nin kendi (model olmayan) dosyalari: "kullanilmiyor" diye gosterilip silinmeye itmesin.
 _IGNORED_FOLDERS = {"configs", "vae_approx"}
 _NON_MODEL_EXT = {".yaml", ".yml", ".json", ".txt", ".md", ".py", ".log"}
@@ -25,7 +26,7 @@ def _gb(n: int) -> float:
 
 
 def expected_files() -> dict[str, list[str]]:
-    """'klasor/ad' -> o dosyayi kullanan preset anahtarlari (PRESETS alanlari + indirme manifesti)."""
+    """'klasor/ad' -> o dosyayi kullanan preset anahtarlari (gorsel/video preset alanlari + indirme manifesti)."""
     exp: dict[str, set[str]] = {}
     for p in PRESETS.values():
         exp.setdefault(f"diffusion_models/{p.unet}", set()).add(p.key)
@@ -33,6 +34,10 @@ def expected_files() -> dict[str, list[str]]:
         exp.setdefault(f"vae/{p.vae}", set()).add(p.key)
         for lora in p.default_loras:
             exp.setdefault(f"loras/{lora.name}", set()).add(p.key)
+    for v in VIDEO_PRESETS.values():
+        for dest in (f"diffusion_models/{v.unet}", f"text_encoders/{v.text_encoder}", f"vae/{v.video_vae}",
+                     f"vae/{v.audio_vae}", f"latent_upscale_models/{v.upscaler}"):
+            exp.setdefault(dest, set()).add(v.key)
     try:
         for f in json.loads(_MANIFEST.read_text("utf-8"))["files"]:
             exp.setdefault(f["dest"], set()).update(f["presets"])
@@ -71,7 +76,7 @@ def _scan_images(root: Path) -> tuple[int, int]:
                 size += p.stat().st_size
             except OSError:
                 continue
-            count += p.suffix == ".png" and "uploads" not in p.parts  # duzenleme kaynaklari sayilmaz
+            count += p.suffix in (".png", ".mp4") and "uploads" not in p.parts  # duzenleme kaynaklari sayilmaz
     return int(count), size
 
 

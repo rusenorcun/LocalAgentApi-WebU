@@ -47,7 +47,7 @@ async def test_tool_without_context_refuses():
 
 
 async def test_tool_without_permission_refuses():
-    u = await make_user(username="nope")
+    u = await make_user(username="nope", can_generate_images=False)
     tool_context.set({"user_id": u.id, "chat_id": "c1"})
     assert "kapalı" in await REGISTRY["generate_image"].run({"request": "kedi"})
 
@@ -61,7 +61,7 @@ async def test_tool_enqueues_and_returns_image_ref(monkeypatch):
 
     monkeypatch.setattr(image_jobs, "enqueue", fake_enqueue)
     monkeypatch.setattr(image_tool, "comfy_factory", lambda: FakeComfy())
-    u = await make_user(username="ok", can_generate_images=True, can_nsfw_images=True)
+    u = await make_user(username="ok", role="admin")
     tool_context.set({"user_id": u.id, "chat_id": "c1"})
     res = await REGISTRY["generate_image"].run(
         {"request": "yağmurlu sokak", "preset": "zimage", "aspect": "bogus"})
@@ -237,3 +237,86 @@ def test_windowing_marks_editable_photo():
     m = {"content": "bunu düzenle", "attachments": [
         {"name": "foto.jpg", "text": "", "num_images": 0, "edit_source": True}]}
     assert "edit_image ile düzenlenebilir" in _content_with_attachments(m)
+
+
+# --- generate_video -------------------------------------------------------------
+
+async def _add_video(user_id, chat_id="c1"):
+    from server.database import GeneratedImage
+    jid = await _add_image(user_id, chat_id)
+    async with database.async_session_maker() as s:
+        (await s.get(GeneratedImage, jid)).mode = "video"
+        await s.commit()
+    return jid
+
+
+async def test_video_tool_from_text(monkeypatch):
+    calls = _capture_enqueue(monkeypatch)
+    assert set(REGISTRY["generate_video"].parameters["properties"]) == {
+        "request", "aspect", "duration_s", "from_image", "image_id"}
+    u = await make_user(username="v1", can_generate_images=True, allowed_image_presets="ltx25")
+    await _add_image(u.id)
+    tool_context.set({"user_id": u.id, "chat_id": "c1"})
+    res = await REGISTRY["generate_video"].run({"request": "koşan kedi", "aspect": "9:16", "duration_s": "8"})
+    assert res["images"] == [{"job_id": "edit1", "title": "koşan kedi", "media": "video"}]
+    assert "dakika" in res["text"]
+    kw = calls[0]
+    assert (kw["mode"], kw["duration_s"], kw["aspect"], kw["sources"], kw["chat_id"]) == (
+        "video", 10, "9:16", [], "c1")
+    await REGISTRY["generate_video"].run({"request": "x", "duration_s": "uzun", "from_image": "false"})
+    assert calls[1]["duration_s"] == 5 and calls[1]["sources"] == []
+
+
+async def test_video_tool_permission_and_offline(monkeypatch):
+    calls = _capture_enqueue(monkeypatch)
+    run = REGISTRY["generate_video"].run
+    tool_context.set(None)
+    assert "yalnızca sohbet" in await run({"request": "x"})
+    u = await make_user(username="v2", can_generate_images=True, allowed_image_presets="zimage")
+    tool_context.set({"user_id": u.id, "chat_id": "c1"})
+    assert "izni yok" in await run({"request": "x"})
+    ok = await make_user(username="v3", can_generate_images=True)
+    tool_context.set({"user_id": ok.id, "chat_id": "c1"})
+    monkeypatch.setattr(image_tool, "comfy_factory", lambda: FakeComfy(healthy=False))
+    assert "çalışmıyor" in await run({"request": "x"})
+    assert calls == []
+
+
+async def test_video_tool_source_resolution_skips_and_refuses_videos(monkeypatch):
+    from sqlalchemy import select
+    from server.database import AuditLog
+    calls = _capture_enqueue(monkeypatch)
+    u = await make_user(username="v4", can_generate_images=True)
+    tool_context.set({"user_id": u.id, "chat_id": "c1"})
+    vid = await _add_video(u.id)
+    assert "Videoya dönüştürülecek görsel yok" in await REGISTRY["generate_video"].run(
+        {"request": "x", "from_image": True})
+    assert "Düzenlenecek görsel yok" in await REGISTRY["edit_image"].run({"instruction": "x"})
+    for tool, args in (("generate_video", {"request": "x"}), ("edit_image", {"instruction": "x"})):
+        assert "bir video" in await REGISTRY[tool].run({**args, "image_id": vid})
+    assert calls == []
+    img = await _add_image(u.id)
+    await REGISTRY["generate_video"].run({"request": "x", "from_image": True})
+    await REGISTRY["generate_video"].run({"request": "x", "image_id": img})   # kimlik tek basina yeter
+    assert [c["sources"] for c in calls] == [[{"kind": "image", "id": img}]] * 2
+    async with database.async_session_maker() as s:
+        logs = (await s.execute(select(AuditLog.detail).where(AuditLog.action == "video_from_image"))).scalars().all()
+    assert logs == [f"chat image:{img}"] * 2
+
+
+async def test_video_tool_prefers_attached_photo(monkeypatch, tmp_path):
+    from PIL import Image
+    calls = _capture_enqueue(monkeypatch)
+    u = await make_user(username="v5", can_generate_images=True)
+    await _add_image(u.id)
+    photo = tmp_path / "f.jpg"
+    Image.new("RGB", (128, 96), "red").save(photo, "JPEG")
+    tool_context.set({"user_id": u.id, "chat_id": "c1", "attached_image_path": str(photo)})
+    await REGISTRY["generate_video"].run({"request": "x", "from_image": True})
+    assert calls[0]["sources"][0]["kind"] == "upload"
+
+
+def test_windowing_labels_generated_video():
+    m = {"content": "Hazırlanıyor.", "attachments": [
+        {"type": "generated_image", "job_id": "j", "name": "Kedi", "media": "video"}]}
+    assert _content_with_attachments(m) == "Hazırlanıyor.\n\n[Üretilen video: Kedi | id: j]"

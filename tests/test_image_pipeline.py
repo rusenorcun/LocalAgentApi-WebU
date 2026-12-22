@@ -266,3 +266,123 @@ async def test_edit_oom_falls_back_to_lower_quality():
     spec = ip.JobSpec(request="x", mode="edit", quality="quality", sources=[_png(100, 100)])
     res = await run_edit(spec, comfy)
     assert res.quality == "fast" and len(comfy.uploaded) == 1
+
+
+# ── Video modu ────────────────────────────────────────────────────────────────
+class FakeVideoComfy(FakeEditComfy):
+    refs = [{"filename": "vid_1.mp4", "subfolder": "localagent", "type": "output"},
+            {"filename": "poster_1.png", "subfolder": "localagent", "type": "output"}]
+
+    def __init__(self, fetch_error=None, **kw):
+        super().__init__(**kw)
+        self.outputs_discarded, self.fetch_error, self.timeouts = [], fetch_error, []
+
+    async def wait(self, pid, cid, timeout_s, on_progress=None):
+        self.timeouts.append(timeout_s)
+        await super().wait(pid, cid, timeout_s, on_progress)
+        return list(self.refs)
+
+    async def fetch_image(self, ref):
+        if self.fetch_error:
+            raise self.fetch_error
+        return b"MP4" if ref["filename"].endswith(".mp4") else b"POSTER"
+
+    def discard_output(self, ref):
+        self.outputs_discarded.append(ref["filename"])
+
+    def latent_sizes(self):
+        return [(n["inputs"]["width"] * 2, n["inputs"]["height"] * 2, n["inputs"]["length"])
+                for wf in self.workflows for n in wf.values() if n["class_type"] == "EmptyLTXVLatentVideo"]
+
+
+def video_crafter_returning(**kw):
+    calls = []
+
+    async def crafter(request, aspect, duration_s, allow_nsfw, has_source):
+        calls.append((request, aspect, duration_s, allow_nsfw, has_source))
+        return CraftResult(**{**dict(preset="ltx25", prompt="A cat runs.", negative="",
+                                     aspect=aspect or "16:9", title="Kedi"), **kw})
+
+    crafter.calls = calls
+    return crafter
+
+
+async def run_video(spec, comfy, crafter=None, **kw):
+    return await ip.run(spec, comfy=comfy, gate=no_gate,
+                        video_crafter=crafter or video_crafter_returning(), **kw)
+
+
+@pytest.mark.parametrize("flip", [False, True])
+async def test_video_from_text_picks_outputs_by_extension(flip):
+    comfy, crafter = FakeVideoComfy(), video_crafter_returning()
+    if flip:
+        comfy.refs = comfy.refs[::-1]
+    spec = ip.JobSpec(request="koşan kedi", mode="video", quality="fast", duration_s=3, seed=5,
+                      allowed_presets=())
+    res = await run_video(spec, comfy, crafter, should_free=lambda: False)
+    assert (res.video, res.png, res.preset, res.duration_s, res.seed) == (b"MP4", b"POSTER", "ltx25", 3, 5)
+    assert (res.width, res.height) == (832, 448) and comfy.latent_sizes() == [(832, 448, 73)]
+    assert crafter.calls == [("koşan kedi", None, 3, False, False)]
+    assert sorted(comfy.outputs_discarded) == ["poster_1.png", "vid_1.mp4"]
+    assert comfy.uploaded == [] and comfy.freed == 1 and comfy.timeouts == [1800]
+
+
+async def test_video_from_image_sizes_from_source_and_cleans_up():
+    comfy, crafter = FakeVideoComfy(), video_crafter_returning()
+    spec = ip.JobSpec(request="x", mode="video", quality="quality", sources=[_png(896, 1152)])
+    res = await run_video(spec, comfy, crafter)
+    assert res.width < res.height and res.width % 64 == res.height % 64 == 0
+    assert crafter.calls[0][-1] is True
+    assert len(comfy.uploaded) == 1 and comfy.discarded == [f"localagent/{comfy.uploaded[0]}"]
+    loads = [n["inputs"]["image"] for n in comfy.workflows[0].values() if n["class_type"] == "LoadImage"]
+    assert loads == comfy.discarded
+
+
+async def test_video_oom_plan_then_lower_quality():
+    comfy = FakeVideoComfy(failures=[ComfyOOM("a"), ComfyOOM("b")])
+    res = await run_video(ip.JobSpec(request="x", mode="video", aspect="1:1"), comfy)
+    assert res.quality == "fast" and [s[0] for s in comfy.latent_sizes()] == [960, 960, 640]
+    assert comfy.freed == 3
+
+
+async def test_video_timeout_and_cancel_interrupt_and_free():
+    import asyncio
+    for exc, expected in ((TimeoutError(), ComfyError), (asyncio.CancelledError(), asyncio.CancelledError)):
+        comfy = FakeVideoComfy(failures=[exc])
+        with pytest.raises(expected):
+            await run_video(ip.JobSpec(request="x", mode="video", sources=[_png(64, 64)]), comfy)
+        assert comfy.interrupted == 1 and comfy.freed == 1 and len(comfy.discarded) == 1
+
+
+async def test_video_guards_before_and_after_crafting():
+    crafter = video_crafter_returning()
+    with pytest.raises(ip.Blocked):
+        await run_video(ip.JobSpec(request="nude 15 year old", mode="video"), FakeVideoComfy(), crafter)
+    assert crafter.calls == []
+    for kw in ({"blocked": True}, {"prompt": "nude 15 year old"}):
+        comfy = FakeVideoComfy()
+        with pytest.raises(ip.Blocked):
+            await run_video(ip.JobSpec(request="x", mode="video"), comfy, video_crafter_returning(**kw))
+        assert comfy.workflows == []
+
+
+async def test_video_skip_craft_and_offline():
+    crafter = video_crafter_returning()
+    res = await run_video(ip.JobSpec(request="raw text", mode="video", skip_craft=True, aspect="9:16"),
+                          FakeVideoComfy(), crafter)
+    assert res.final_prompt == "raw text" and res.width < res.height and crafter.calls == []
+    with pytest.raises(ComfyError, match="çalışmıyor"):
+        await run_video(ip.JobSpec(request="x", mode="video"), FakeVideoComfy(healthy=False), crafter)
+    assert crafter.calls == []
+
+
+async def test_video_failed_fetch_or_missing_output_still_discards_copies():
+    comfy = FakeVideoComfy(fetch_error=ComfyError("koptu"))
+    with pytest.raises(ComfyError, match="koptu"):
+        await run_video(ip.JobSpec(request="x", mode="video"), comfy)
+    assert len(comfy.outputs_discarded) == 2
+    comfy = FakeVideoComfy()
+    comfy.refs = comfy.refs[1:]
+    with pytest.raises(ComfyError, match="video çıktısı"):
+        await run_video(ip.JobSpec(request="x", mode="video"), comfy)
+    assert comfy.outputs_discarded == ["poster_1.png"] and comfy.freed == 1

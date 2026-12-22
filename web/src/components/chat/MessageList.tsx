@@ -57,6 +57,8 @@ const TOOL_LABELS: Record<string, string> = {
   calculator: 'Hesap makinesi',
   run_python: 'Python',
   generate_image: 'Görsel üretimi',
+  edit_image: 'Görsel düzenleme',
+  generate_video: 'Video üretimi',
 }
 
 function bufferedMarkdown(raw: string): string {

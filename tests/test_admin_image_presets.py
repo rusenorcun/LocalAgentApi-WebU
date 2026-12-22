@@ -55,7 +55,7 @@ async def test_patch_null_resets_to_default_and_empty_list_means_none(client_as)
     async with client_as(admin) as c:
         r = await c.patch(f"/api/v2/admin/users/{t.id}/image-perms", json={"allowed_image_presets": None})
         assert r.json()["allowed_image_presets"] is None
-        assert r.json()["effective_image_presets"] == ["zimage", "qwen", "qwen21"]
+        assert r.json()["effective_image_presets"] == ["zimage", "qwen", "qwen21", "ltx25"]
         r = await c.patch(f"/api/v2/admin/users/{t.id}/image-perms", json={"allowed_image_presets": []})
         assert r.json()["allowed_image_presets"] == [] and r.json()["effective_image_presets"] == []
     assert (await _fresh(t.id)).allowed_image_presets == ""
@@ -66,10 +66,10 @@ async def test_unknown_preset_is_422_and_changes_nothing(client_as):
     t = await make_user("t3", allowed_image_presets="zimage")
     async with client_as(admin) as c:
         r = await c.patch(f"/api/v2/admin/users/{t.id}/image-perms",
-                          json={"can_nsfw_images": True, "allowed_image_presets": ["zimage", "dalle"]})
+                          json={"can_generate_images": False, "allowed_image_presets": ["zimage", "dalle"]})
     assert r.status_code == 422
     fresh = await _fresh(t.id)
-    assert fresh.allowed_image_presets == "zimage" and fresh.can_nsfw_images is False
+    assert fresh.allowed_image_presets == "zimage" and fresh.can_generate_images is True
 
 
 async def test_flag_only_patch_does_not_touch_presets(client_as):
@@ -89,10 +89,26 @@ async def test_catalog_and_non_admin_forbidden(client_as):
     user = await make_user("u5")
     async with client_as(admin) as c:
         cat = (await c.get("/api/v2/admin/image-presets")).json()
-    assert {x["key"] for x in cat} == {"zimage", "qwen", "qwen21"}
+    assert {x["key"] for x in cat} == {"zimage", "qwen", "qwen21", "ltx25"}
     assert {x["key"] for x in cat if x["sensitive"]} == set()   # sansursuz modeller kaldirildi
     assert all(x["label"] for x in cat)
     async with client_as(user) as c:
         assert (await c.get("/api/v2/admin/image-presets")).status_code == 403
         assert (await c.patch(f"/api/v2/admin/users/{user.id}/image-perms",
                               json={"allowed_image_presets": ["qwen"]})).status_code == 403
+
+
+async def test_video_preset_is_accepted_and_survives_round_trip(client_as):
+    admin = await make_user("a6", role="admin")
+    t = await make_user("t6", can_generate_images=True)
+    async with client_as(admin) as c:
+        for keys in (["zimage", "ltx25"], ["ltx25"]):
+            r = await c.patch(f"/api/v2/admin/users/{t.id}/image-perms", json={"allowed_image_presets": keys})
+            assert r.status_code == 200
+            assert r.json()["allowed_image_presets"] == keys == r.json()["effective_image_presets"]
+        users = (await c.get("/api/v2/admin/users")).json()["users"]
+        row = next(u for u in users if u["id"] == t.id)
+        assert row["allowed_image_presets"] == ["ltx25"] == row["effective_image_presets"]
+        r = await c.patch(f"/api/v2/admin/users/{t.id}/image-perms", json={"allowed_image_presets": ["zimage"]})
+        assert r.json()["effective_image_presets"] == ["zimage"]
+    assert (await _fresh(t.id)).allowed_image_presets == "zimage"

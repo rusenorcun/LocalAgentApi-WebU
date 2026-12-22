@@ -3,6 +3,10 @@ r"""ComfyUI modellerini scripts/comfy_models.json'a gore indirir.
   python scripts/download_comfy_models.py --comfy-root C:\AI\ComfyUI_windows_portable\ComfyUI --check
   python scripts/download_comfy_models.py --comfy-root ... [--only zimage,qwen21]
 
+"optional" isaretli modeller (ltx25 video, ~40 GB) yalniz --only ile istenirse iner. LTX-2.5
+deposu lisans onayi ister: once huggingface.co/Lightricks/LTX-2.5 sayfasinda kosullari kabul
+edip HF_TOKEN ayarlayin (ya da "hf auth login").
+
 Dosyalar manifest'teki "dest" adiyla kaydedilir (presetler bu adlari kullanir).
 """
 import argparse
@@ -28,6 +32,8 @@ def main() -> int:
     bad = 0
     for it in items:
         if only and not ({*it["presets"]} & (only | {"common"})):
+            continue
+        if it.get("optional") and not args.check and not ({*it["presets"]} & only):
             continue
         dest = args.comfy_root / "models" / it["dest"]
         if args.check:

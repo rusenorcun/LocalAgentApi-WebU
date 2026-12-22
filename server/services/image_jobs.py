@@ -13,9 +13,11 @@ from datetime import datetime, timezone
 
 from .. import database
 from ..database import GeneratedImage, ImageUpload, User
-from . import image_perms, image_pipeline, image_store
+from ..safety import permissions
+from . import image_pipeline, image_store
 from .comfy_client import ComfyClient, ComfyError
 from .image_presets import EDIT_PRESET, LoraRef
+from .video_presets import DEFAULT_DURATION, VIDEO_PRESET, VIDEO_QUALITIES
 
 log = logging.getLogger(__name__)
 
@@ -74,20 +76,52 @@ async def stop() -> None:
         _worker = None
 
 
+async def _lineage(refs: list[dict]) -> tuple[bool, tuple[str, ...]]:
+    """Kaynak zinciri (onceki duzenlemeler dahil): (yuklenmis fotografa dayaniyor mu, istemler).
+
+    Zincirde silinmis bir kayit varsa kokeni bilinemez: yuklenmis sayilir."""
+    pending, seen, from_upload, texts = list(refs), set(), False, []
+    async with database.async_session_maker() as s:
+        while pending:
+            ref = pending.pop()
+            if ref.get("kind") == "upload":
+                from_upload = True
+                continue
+            if ref.get("id") in seen:
+                continue
+            seen.add(ref.get("id"))
+            row = await s.get(GeneratedImage, ref.get("id"))
+            if row is None:
+                from_upload = True
+                continue
+            texts += [t for t in (row.user_prompt, row.final_prompt) if t]
+            pending.extend(json.loads(row.source_json or "[]"))
+    return from_upload, tuple(texts)
+
+
 async def enqueue(*, user_id: int, request: str, preset: str = "auto", quality: str = "quality",
                   aspect: str | None = None, seed: int | None = None,
                   loras: list[LoraRef] | None = None, allow_nsfw: bool = False,
                   skip_craft: bool = False, negative: str | None = None,
                   chat_id: str | None = None, mode: str = "generate",
-                  sources: list[dict] | None = None) -> str:
-    """sources (edit): [{"kind": "image"|"upload", "id": ...}] — sahiplik cagiran tarafta dogrulanir."""
+                  sources: list[dict] | None = None, duration_s: int | None = None) -> str:
+    """sources (edit/video): [{"kind": "image"|"upload", "id": ...}] — sahiplik cagiran tarafta dogrulanir."""
     job_id = uuid.uuid4().hex
     sources = list(sources or [])
     if mode == "edit":
         preset, aspect = EDIT_PRESET, None
-        # Disaridan yuklenen gorsellerde (gercek kisilerin fotograflari olabilir) NSFW her zaman kapali.
-        if any(x.get("kind") == "upload" for x in sources):
-            allow_nsfw = False
+    if mode == "video":
+        preset, duration_s = VIDEO_PRESET, duration_s or DEFAULT_DURATION
+        if quality not in VIDEO_QUALITIES:
+            quality = "quality"
+        if sources:
+            aspect = None                # en-boy ilk kareden gelir
+    else:
+        duration_s = None
+    # Disaridan yuklenen gorsellerde (gercek kisilerin fotograflari olabilir) NSFW her zaman kapali.
+    # Yuklenen fotograf once duzenlenip sonra yeniden islense de kural gecerli kalir.
+    if allow_nsfw and sources and (await _lineage(sources))[0]:
+        allow_nsfw = False
     parent_id = next((x["id"] for x in sources if x.get("kind") == "image"), None)
     async with database.async_session_maker() as s:
         s.add(GeneratedImage(
@@ -97,6 +131,7 @@ async def enqueue(*, user_id: int, request: str, preset: str = "auto", quality: 
             loras_json=json.dumps([asdict(x) for x in (loras or [])]),
             nsfw=allow_nsfw, skip_craft=skip_craft, mode=mode,
             source_json=json.dumps(sources) if sources else None, parent_id=parent_id,
+            duration_s=duration_s,
         ))
         await s.commit()
     _progress[job_id] = {"stage": "queued", "progress": None}
@@ -148,7 +183,9 @@ async def _load_sources(s, user_id: int, refs: list[dict]) -> list[bytes]:
     for ref in refs:
         if ref.get("kind") == "image":
             src = await s.get(GeneratedImage, ref.get("id"))
-            rel = src.file_path if src is not None and src.user_id == user_id and src.status == "done" else None
+            ok = (src is not None and src.user_id == user_id and src.status == "done"
+                  and src.mode != "video")
+            rel = src.file_path if ok else None
         elif ref.get("kind") == "upload":
             src = await s.get(ImageUpload, ref.get("id"))
             rel = src.file_path if src is not None and src.user_id == user_id else None
@@ -196,27 +233,36 @@ async def _process(job_id: str) -> None:
         row.status = "running"
         await s.commit()
         user = await s.get(User, row.user_id)
-        allowed = image_perms.allowed_presets(user) if user is not None else ()
+        allowed = permissions.allowed_presets(user) if user is not None else ()
+        mode = row.mode or "generate"
         denied = None
-        if not allowed:
+        if not permissions.can_generate(user):
+            denied = "Görsel üretim yetkiniz yok"
+        elif mode == "video":
+            if user is None or not permissions.can_use_video(user):
+                denied = "Video modeli için izniniz yok"
+        elif not allowed:
             denied = "Hiçbir model için izniniz yok"
         elif row.preset and row.preset not in allowed:
             denied = "Bu model için izniniz kaldırıldı"
-        mode = row.mode or "generate"
         source_refs = json.loads(row.source_json or "[]")
         sources: list[bytes] = []
-        if mode == "edit" and not denied:
+        if (mode == "edit" or (mode == "video" and source_refs)) and not denied:
             try:
                 sources = await _load_sources(s, row.user_id, source_refs)
             except LookupError as e:
                 denied = str(e)
+        from_upload, source_texts = await _lineage(source_refs)
         spec = image_pipeline.JobSpec(
             request=row.user_prompt, preset=row.preset or "auto", quality=row.quality,
             aspect=row.aspect, seed=row.seed,
             loras=[LoraRef(**x) for x in json.loads(row.loras_json or "[]")],
-            allow_nsfw=bool(row.nsfw) and not any(x.get("kind") == "upload" for x in source_refs),
+            # Rol is calisirken yeniden okunur: kuyruktayken adminligi alinan kullanici yararlanamaz.
+            allow_nsfw=bool(row.nsfw) and permissions.can_nsfw(user) and not from_upload,
+            from_upload=from_upload, source_texts=source_texts,
             skip_craft=bool(row.skip_craft),
             negative=row.negative_prompt, allowed_presets=allowed, mode=mode, sources=sources,
+            duration_s=row.duration_s or DEFAULT_DURATION,
         )
         user_id = row.user_id
 
@@ -245,10 +291,13 @@ async def _process(job_id: str) -> None:
             try:
                 result = await run_pipeline(spec, comfy=comfy_factory(), on_stage=on_stage,
                                             should_free=lambda: _q().empty())
-                paths = image_store.save(user_id, job_id, result.png)
+                if result.video is not None:
+                    paths = image_store.save_video(user_id, job_id, result.video, result.png)
+                else:
+                    paths = image_store.save(user_id, job_id, result.png)
                 return "done", None, False
-            except image_pipeline.Blocked:
-                return "error", "Bu istek engellendi (reşit olmayanları içeren cinsel içerik).", True
+            except image_pipeline.Blocked as e:
+                return "error", str(e), e.code
             except asyncio.CancelledError:
                 return "cancelled", "İptal edildi", False
             except ComfyError as e:
@@ -271,7 +320,7 @@ async def _process(job_id: str) -> None:
         if blocked:
             from ..auth_v2 import audit
             try:
-                await audit("image_blocked", user_id=user_id, detail=spec.request[:300])
+                await audit("image_blocked", user_id=user_id, detail=f"{blocked}: {spec.request[:300]}")
             except Exception:  # noqa: BLE001
                 log.warning("Audit 'image_blocked' basarisiz", exc_info=True)
 
@@ -296,6 +345,8 @@ async def _process(job_id: str) -> None:
                 row.preset, row.quality, row.title = result.preset, result.quality, result.title
                 row.final_prompt, row.negative_prompt = result.final_prompt, result.negative
                 row.seed = result.seed
+                if result.duration_s is not None:
+                    row.duration_s = result.duration_s
                 row.workflow_json = json.dumps(result.workflow)
             if paths is not None:
                 row.file_path, row.thumb_path, row.width, row.height = paths

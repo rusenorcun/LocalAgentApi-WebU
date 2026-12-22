@@ -172,3 +172,53 @@ async def test_craft_edit_falls_back_to_request_on_bad_json():
     t = _httpx.MockTransport(lambda r: _httpx.Response(200, json={"message": {"content": "not json"}}))
     r = await _pc.craft_edit("gözlük ekle", transport=t)
     assert r.prompt == "gözlük ekle" and r.preset == "qwen21" and not r.blocked
+
+
+# ── Video istemi ──────────────────────────────────────────────────────────────
+def test_video_system_prompt_has_length_style_source_and_policy():
+    text = _pc.video_system_prompt(5, False, False)
+    assert "5 seconds" in text and "LTX-2.5" in text and "FIRST FRAME" not in text
+    assert "Keep the video safe-for-work" in text
+    src = _pc.video_system_prompt(10, True, True)
+    assert "10 seconds" in src and "FIRST FRAME" in src and "Adult content" in src
+
+
+def test_parse_video_aspect_and_blocked():
+    def p(aspect=None, **data):
+        return _pc.parse_video(_json.dumps({"prompt": "A cat runs.", "title": "Kedi", **data}),
+                               request="kedi", requested_aspect=aspect)
+
+    r = p()
+    assert (r.preset, r.prompt, r.aspect, r.title, r.blocked) == ("ltx25", "A cat runs.", "16:9", "Kedi", False)
+    assert p(aspect="9:16", **{}).aspect == "9:16"
+    assert _pc.parse_video(_json.dumps({"prompt": "x", "aspect": "1:1"}), request="k",
+                           requested_aspect="9:16").aspect == "9:16"
+    assert _pc.parse_video(_json.dumps({"prompt": "x", "aspect": "2:1"}), request="k",
+                           requested_aspect=None).aspect == "16:9"
+    assert all(p(blocked=b).blocked for b in (True, "true", 1, "evet"))
+
+
+async def test_craft_video_sends_context_and_falls_back(monkeypatch):
+    monkeypatch.setattr(_pc.config, "OLLAMA_HOST", "http://ollama.test")
+    seen = []
+
+    def ok(req):
+        seen.append(_json.loads(req.content))
+        return _httpx.Response(200, json={"message": {"content": _json.dumps(
+            {"prompt": "Waves roll.", "aspect": "4:3", "title": "Dalga", "blocked": False})}})
+
+    r = await _pc.craft_video("dalgalar", None, 10, True, True, transport=_httpx.MockTransport(ok))
+    assert (r.prompt, r.aspect, r.title) == ("Waves roll.", "4:3", "Dalga")
+    system, user = seen[0]["messages"]
+    assert "10 seconds" in system["content"] and "FIRST FRAME" in system["content"]
+    assert user["content"] == "dalgalar"
+
+    calls = []
+
+    def bad(req):
+        calls.append(1)
+        return _httpx.Response(200, json={"message": {"content": "not json"}})
+
+    r = await _pc.craft_video("dalgalar", "1:1", 3, transport=_httpx.MockTransport(bad))
+    assert (r.preset, r.prompt, r.aspect, r.blocked) == ("ltx25", "dalgalar", "1:1", False)
+    assert len(calls) == 2

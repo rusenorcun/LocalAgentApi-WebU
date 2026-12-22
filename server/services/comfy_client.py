@@ -108,6 +108,11 @@ def _safe_unlink(root: str, subfolder: str, filename: str | None, retries: int =
     log.warning("ComfyUI kopyasi silinemedi: %s", target)
 
 
+def is_video_ref(ref: dict) -> bool:
+    """SaveVideo ciktisi da history'de "images" altinda gelir; tur yalniz uzantidan anlasilir."""
+    return str(ref.get("filename") or "").lower().endswith(".mp4")
+
+
 class ComfyClient:
     def __init__(self, base_url: str | None = None, *, transport=None,
                  poll_interval: float = 1.0, use_ws: bool = True):
@@ -227,8 +232,9 @@ class ComfyClient:
             log.debug("ComfyUI ilerleme WS'i kullanilamadi", exc_info=True)
 
     async def fetch_image(self, ref: dict) -> bytes:
+        """Cikti dosyasini indirir (gorsel ya da MP4; video buyuk oldugundan daha uzun beklenir)."""
         try:
-            async with self._client(60.0) as c:
+            async with self._client(300.0 if is_video_ref(ref) else 60.0) as c:
                 r = await c.get("/view", params={"filename": ref["filename"],
                                                  "subfolder": ref.get("subfolder", ""),
                                                  "type": ref.get("type", "output")})

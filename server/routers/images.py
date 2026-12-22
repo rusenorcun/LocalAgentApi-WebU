@@ -1,4 +1,4 @@
-"""Gorsel uretim API'si (ComfyUI). Yetki: admin veya can_generate_images."""
+"""Gorsel uretim API'si (ComfyUI). Yetki kurallari: server/safety/permissions.py."""
 import asyncio
 import json
 import time
@@ -18,10 +18,14 @@ from ..auth_v2 import audit
 from ..database import GeneratedImage, ImageUpload, User, get_session
 from ..services import image_jobs, image_store
 from ..services.comfy_client import ComfyClient
-from ..services.image_perms import allowed_presets, can_generate, can_nsfw, can_use_preset
+from ..safety.permissions import (allowed_presets, can_generate, can_nsfw, can_use_preset,
+                                  can_use_video)
 from ..services.image_presets import (EDIT_PRESET, MAX_EDIT_SOURCES, PRESETS, QUALITIES,
                                       SENSITIVE_PRESETS, LoraRef)
-from ..services.workflow_builder import build, build_edit, validate
+from ..services.video_presets import (DEFAULT_DURATION, MAX_VIDEO_SOURCES, VIDEO_DURATIONS,
+                                      VIDEO_PRESET, VIDEO_PRESETS, VIDEO_QUALITIES, frame_count,
+                                      video_size)
+from ..services.workflow_builder import build, build_edit, build_video, validate
 
 router = APIRouter(prefix="/api/v2/images", tags=["images"])
 
@@ -50,8 +54,9 @@ class JobIn(BaseModel):
     skip_craft: bool = False
     negative: str | None = Field(None, max_length=2000)
     chat_id: str | None = Field(None, max_length=36)
-    mode: Literal["generate", "edit"] = "generate"
+    mode: Literal["generate", "edit", "video"] = "generate"
     sources: list[SourceIn] = Field(default_factory=list, max_length=MAX_EDIT_SOURCES)
+    duration_s: Literal[3, 5, 10] = DEFAULT_DURATION   # yalniz video
 
 
 
@@ -81,7 +86,7 @@ def job_dict(row: GeneratedImage) -> dict:
         "elapsed_ms": row.elapsed_ms, "created_at": _iso(row.created_at),
         "finished_at": _iso(row.finished_at), "chat_id": row.chat_id,
         "mode": row.mode or "generate", "parent_id": row.parent_id,
-        "sources": json.loads(row.source_json or "[]"),
+        "sources": json.loads(row.source_json or "[]"), "duration_s": row.duration_s,
     }
 
 
@@ -104,6 +109,18 @@ async def _object_info(comfy: ComfyClient) -> dict | None:
         return None
     _info_cache.update(at=time.monotonic(), data=data)
     return data
+
+
+def _video_problems(info: dict | None, source: str | None = None) -> list[str]:
+    """Video grafigi kurulu ComfyUI'da calisir mi? Dosyalar kaliteden bagimsizdir: tek kontrol yeter."""
+    if not info:
+        return ["ComfyUI çevrimdışı"]
+    try:
+        w, h = video_size("fast", "16:9")
+        return validate(build_video(VIDEO_PRESETS[VIDEO_PRESET], "x", "", w, h,
+                                    frame_count(DEFAULT_DURATION), 0, source), info)
+    except Exception:  # noqa: BLE001  bozuk object_info -> 500 yerine "yok" say
+        return ["Doğrulama hatası"]
 
 
 @router.get("/presets")
@@ -147,17 +164,26 @@ async def presets(user: User = Depends(require_image_user),
                     "available_qualities": available, "missing": missing,
                     "sensitive": p.key in SENSITIVE_PRESETS, "supports_edit": supports_edit})
     edit = next((x for x in out if x["key"] == EDIT_PRESET and x["supports_edit"]), None)
+    video_ok = can_use_video(user)
+    video_missing = _video_problems(info) if video_ok else []
+    video_available = video_ok and not video_missing
     return {"comfy_online": online, "allow_nsfw": can_nsfw(user), "presets": out, "loras": loras,
             "edit_available": edit is not None,
-            "edit_qualities": edit["available_qualities"] if edit else []}
+            "edit_qualities": edit["available_qualities"] if edit else [],
+            "video_available": video_available,
+            "video_from_image": video_available and not _video_problems(info, "x.png"),
+            "video_qualities": list(VIDEO_QUALITIES) if video_ok else [],
+            "video_durations": list(VIDEO_DURATIONS) if video_ok else [],
+            "video_missing": video_missing}
 
 
 async def _check_sources(sources: list[SourceIn], user: User, db: AsyncSession) -> None:
-    """Kaynaklar bu kullaniciya ait olmali (admin dahil: baskasinin gorseli duzenlenmez)."""
+    """Kaynaklar bu kullaniciya ait GORSELLER olmali (admin dahil: baskasinin gorseli duzenlenmez)."""
     for src in sources:
         if src.kind == "image":
             row = await db.get(GeneratedImage, src.id)
-            ok = row is not None and row.user_id == user.id and row.status == "done"
+            ok = (row is not None and row.user_id == user.id and row.status == "done"
+                  and row.mode != "video")
         else:
             row = await db.get(ImageUpload, src.id)
             ok = row is not None and row.user_id == user.id
@@ -165,9 +191,34 @@ async def _check_sources(sources: list[SourceIn], user: User, db: AsyncSession) 
             raise HTTPException(status_code=404, detail="Kaynak görsel bulunamadı")
 
 
+async def _create_video_job(body: JobIn, user: User, db: AsyncSession) -> dict:
+    if body.quality not in VIDEO_QUALITIES:
+        raise HTTPException(status_code=422, detail="Video için bu kalite desteklenmiyor")
+    if len(body.sources) > MAX_VIDEO_SOURCES:
+        raise HTTPException(status_code=422, detail="Video için en fazla bir kaynak görsel kullanılabilir")
+    if not can_use_video(user):
+        raise HTTPException(status_code=403, detail="Video modeli için izniniz yok")
+    await _check_sources(body.sources, user, db)
+    job_id = await image_jobs.enqueue(
+        user_id=user.id, request=body.request, quality=body.quality, aspect=body.aspect,
+        seed=body.seed, allow_nsfw=can_nsfw(user), skip_craft=body.skip_craft,
+        chat_id=body.chat_id, mode="video", duration_s=body.duration_s,
+        sources=[s.model_dump() for s in body.sources],
+    )
+    if body.sources:
+        try:
+            await audit("video_from_image", user_id=user.id,
+                        detail=",".join(f"{s.kind}:{s.id}" for s in body.sources))
+        except Exception:  # noqa: BLE001 - denetim kaydi isi engellemez
+            pass
+    return {"job_id": job_id}
+
+
 @router.post("/jobs")
 async def create_job(body: JobIn, user: User = Depends(require_image_user),
                      db: AsyncSession = Depends(get_session)):
+    if body.mode == "video":
+        return await _create_video_job(body, user, db)
     if body.mode == "edit":
         if not body.sources:
             raise HTTPException(status_code=422, detail="Düzenleme için kaynak görsel gerekli")
@@ -306,7 +357,9 @@ async def image_file(image_id: str, thumb: bool = False, user: User = Depends(re
         raise HTTPException(status_code=404, detail="Dosya yok")
     if not path.exists():
         raise HTTPException(status_code=404, detail="Dosya yok")
-    return FileResponse(path, media_type="image/webp" if thumb else "image/png",
+    media = "image/webp" if thumb else "video/mp4" if image_store.is_video(rel) else "image/png"
+    # Video oynaticisi Range ister; FileResponse 206/416'yi kendisi yonetir.
+    return FileResponse(path, media_type=media,
                         headers={"Cache-Control": "private, max-age=86400"})
 
 

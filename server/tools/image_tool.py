@@ -1,5 +1,5 @@
-"""generate_image / edit_image araclari — istegi gorsel uretim kuyruguna alir, hemen doner.
-Gorsel, asistan mesajinin altinda kart olarak (job_id ile) gosterilir."""
+"""generate_image / edit_image / generate_video araclari — istegi uretim kuyruguna alir, hemen doner.
+Gorsel/video, asistan mesajinin altinda kart olarak (job_id ile) gosterilir."""
 import asyncio
 import uuid
 from pathlib import Path
@@ -10,8 +10,9 @@ from .. import config, database
 from ..database import GeneratedImage, ImageUpload, User
 from ..services import image_jobs, image_store
 from ..services.comfy_client import ComfyClient
-from ..services.image_perms import can_generate, can_nsfw, can_use_preset
+from ..safety.permissions import can_generate, can_nsfw, can_use_preset, can_use_video
 from ..services.image_presets import ASPECTS, EDIT_PRESET, QUALITIES
+from ..services.video_presets import DEFAULT_DURATION, VIDEO_DURATIONS
 from . import ToolSpec, register_tool
 from .context import tool_context
 
@@ -80,10 +81,11 @@ async def _upload_attached(user_id: int, path: str) -> str:
     return upload_id
 
 
-async def _resolve_source(ctx: dict, user_id: int, image_id: str) -> dict | str:
-    """Duzenlenecek kaynak: {"kind","id"} ya da modele donecek hata metni.
+async def _resolve_source(ctx: dict, user_id: int, image_id: str, *, video: bool = False) -> dict | str:
+    """Duzenlenecek ya da (video=True) videoya donusecek kaynak: {"kind","id"} ya da modele donecek
+    hata metni.
 
-    Oncelik: acik image_id > bu mesaja eklenen fotograf > sohbetteki son gorsel.
+    Oncelik: acik image_id > bu mesaja eklenen fotograf > sohbetteki son gorsel (videolar atlanir).
     Sahiplik her zaman dogrulanir (baskasinin gorseli duzenlenmez).
     """
     async with database.async_session_maker() as s:
@@ -91,26 +93,35 @@ async def _resolve_source(ctx: dict, user_id: int, image_id: str) -> dict | str:
             row = await s.get(GeneratedImage, image_id)
             if row is None or row.user_id != user_id or row.status not in _SOURCE_STATES:
                 return (f"'{image_id}' kimlikli görsel bulunamadı ya da üretilemedi. "
-                        "image_id'yi boş bırakarak sohbetteki son görseli düzenleyebilirsin.")
+                        "image_id'yi boş bırakarak sohbetteki son görseli "
+                        f"{'kullanabilirsin' if video else 'düzenleyebilirsin'}.")
+            if row.mode == "video":
+                return (f"'{image_id}' bir video; videolar düzenlenemez ve başka bir videoya kaynak "
+                        "olamaz. Yalnızca görsel kimliği ver ya da image_id'yi boş bırak.")
             return {"kind": "image", "id": row.id}
     path = ctx.get("attached_image_path")
     if path:
         try:
             return {"kind": "upload", "id": await _upload_attached(user_id, path)}
         except (OSError, image_store.UploadError) as e:
-            return f"Eklenen dosya düzenlenemiyor: {e}"
+            return f"Eklenen dosya {'videoya dönüştürülemiyor' if video else 'düzenlenemiyor'}: {e}"
     chat_id = ctx.get("chat_id")
     if chat_id:
         async with database.async_session_maker() as s:
             row = (await s.execute(
                 select(GeneratedImage)
                 .where(GeneratedImage.user_id == user_id, GeneratedImage.chat_id == chat_id,
-                       GeneratedImage.status.in_(_SOURCE_STATES))
+                       GeneratedImage.status.in_(_SOURCE_STATES),
+                       GeneratedImage.mode != "video")
                 .order_by(GeneratedImage.created_at.desc())
                 .limit(1)
             )).scalar_one_or_none()
         if row is not None:
             return {"kind": "image", "id": row.id}
+    if video:
+        return ("Videoya dönüştürülecek görsel yok: bu sohbette üretilmiş bir görsel ya da mesaja "
+                "eklenmiş bir fotoğraf bulunamadı. Kullanıcıdan görseli eklemesini iste ya da "
+                "from_image olmadan metinden video üret.")
     return ("Düzenlenecek görsel yok: bu sohbette üretilmiş bir görsel ya da mesaja eklenmiş "
             "bir fotoğraf bulunamadı. Kullanıcıdan düzenlenecek görseli eklemesini iste.")
 
@@ -163,6 +174,72 @@ async def _run_edit(args: dict):
     }
 
 
+def _duration(value) -> int:
+    """Modelin verdigi sureyi desteklenen en yakin degere yuvarlar."""
+    try:
+        wanted = float(value)
+        return min(VIDEO_DURATIONS, key=lambda d: abs(d - wanted))
+    except (TypeError, ValueError):
+        return DEFAULT_DURATION
+
+
+async def _run_video(args: dict):
+    ctx = tool_context.get()
+    if not ctx or not ctx.get("user_id"):
+        return "Video üretimi yalnızca sohbet içinde kullanılabilir."
+    if not config.IMAGE_GEN_ENABLED:
+        return "Görsel ve video üretimi sunucuda kapalı."
+    args = args or {}
+    request = str(args.get("request") or "").strip()
+    if not request:
+        return "Boş video isteği."
+    aspect = args.get("aspect") if args.get("aspect") in ASPECTS else None
+    duration_s = _duration(args.get("duration_s"))
+    image_id = str(args.get("image_id") or "").strip()
+    # Acik kimlik verildiyse niyet bellidir; bazi modeller bool'u metin olarak gonderir.
+    from_image = bool(image_id) or str(args.get("from_image")).strip().lower() in ("true", "1")
+    async with database.async_session_maker() as s:
+        user = await s.get(User, ctx["user_id"])
+    if user is None or not can_generate(user):
+        return ("Bu kullanıcı için görsel ve video üretimi kapalı; kullanıcıya yöneticiden "
+                "izin istemesini söyle.")
+    if not can_use_video(user):
+        return ("Bu kullanıcının video modeli için izni yok; kullanıcıya yöneticiden "
+                "izin istemesini söyle.")
+    try:
+        healthy = await comfy_factory().health()
+    except Exception:  # noqa: BLE001
+        healthy = False
+    if not healthy:
+        return ("Video motoru (ComfyUI) şu an çalışmıyor; kullanıcıya video "
+                "üretilemediğini söyle.")
+    sources = []
+    if from_image:
+        source = await _resolve_source(ctx, user.id, image_id, video=True)
+        if isinstance(source, str):
+            return source
+        sources = [source]
+    job_id = await image_jobs.enqueue(
+        user_id=user.id, chat_id=ctx.get("chat_id"), request=request, aspect=aspect,
+        allow_nsfw=can_nsfw(user), mode="video", duration_s=duration_s, sources=sources,
+    )
+    if sources:
+        try:
+            from ..auth_v2 import audit
+            await audit("video_from_image", user_id=user.id,
+                        detail=f"chat {sources[0]['kind']}:{sources[0]['id']}")
+        except Exception:  # noqa: BLE001 - denetim kaydi isi engellemez
+            pass
+    return {
+        "text": (f"Video üretimi kuyruğa alındı (iş {job_id}, {duration_s} sn). Üretim birkaç dakika "
+                 "sürer; video hazır olunca bu mesajın altında otomatik görünecek. Kullanıcıya kısaca "
+                 "ne üretildiğini ve birkaç dakika süreceğini söyle; videonun hazır olduğunu SÖYLEME, "
+                 "link ya da markdown etiketi YAZMA."),
+        "sources": [],
+        "images": [{"job_id": job_id, "title": request[:80], "media": "video"}],
+    }
+
+
 register_tool(ToolSpec(
     name="generate_image",
     description=(
@@ -212,4 +289,37 @@ register_tool(ToolSpec(
         "required": ["instruction"],
     },
     run=_run_edit,
+))
+
+
+register_tool(ToolSpec(
+    name="generate_video",
+    description=(
+        "Kullanıcı video/klip/animasyon istediğinde ya da bir görseli hareketlendirmek/"
+        "canlandırmak istediğinde kullan ('bunu videoya çevir', 'dalgalar hareket etsin'). "
+        "Kısa, sesli bir video üretir. Var olan bir görselden başlanacaksa from_image=true ver: "
+        "kaynak, image_id verilirse o görsel; verilmezse kullanıcının bu mesaja eklediği fotoğraf, "
+        "o da yoksa bu sohbetteki son görseldir ve videonun ilk karesi olur. Var olan videolar "
+        "düzenlenemez. 'request' alanına kullanıcının isteğini OLDUĞU GİBİ, tüm detaylarıyla aktar; "
+        "prompt'u sen yazma."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "request": {"type": "string",
+                        "description": "Kullanıcının video isteği, kendi kelimeleriyle ve eksiksiz."},
+            "aspect": {"type": "string", "enum": list(ASPECTS),
+                       "description": "İsteğe bağlı en-boy oranı (görselden videoda yok sayılır)."},
+            "duration_s": {"type": "integer", "enum": list(VIDEO_DURATIONS),
+                           "description": f"Süre (saniye). Kullanıcı belirtmediyse {DEFAULT_DURATION}."},
+            "from_image": {"type": "boolean",
+                           "description": "Video var olan bir görselden başlayacaksa true."},
+            "image_id": {"type": "string",
+                         "description": ("İsteğe bağlı: kaynak görselin kimliği (sohbette "
+                                         "'[Üretilen görsel: … | id: …]' olarak görünür). Son görsel "
+                                         "ya da eklenen fotoğraf için boş bırak.")},
+        },
+        "required": ["request"],
+    },
+    run=_run_video,
 ))

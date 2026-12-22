@@ -485,6 +485,20 @@ async def image():
         yield
 
 
+@asynccontextmanager
+async def video():
+    """ComfyUI video isi: image() gibi, ama 'kucuk' sayilan Ollama modelleri de (sohbet modeli,
+    prompt ureticisi) bosaltilir. LTX kartin tamamini kullanir; yaninda 1-2 GB'lik bir model
+    kalmasi bile VAE cozumunu dakikalarca yavaslatir. Bosaltma en iyi cabadir: isi dusurmez."""
+    async with image():
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                await _evict_other_big(client, "", None, all_models=True)
+        except Exception:  # noqa: BLE001 - UnloadTimeout dahil: yavas da olsa uretim surebilir
+            log.warning("Video oncesi Ollama bosaltma basarisiz", exc_info=True)
+        yield
+
+
 def strata_busy() -> bool:
     """Aktif ya da bekleyen bir Strata talebi var mi? (bosta-durdurma icin)"""
     return any(c.kind == "model" and strata.is_strata(c.model) for c in _active) or \

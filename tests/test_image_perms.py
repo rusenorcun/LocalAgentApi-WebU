@@ -1,5 +1,5 @@
 from server.database import User
-from server.services.image_perms import allowed_presets, can_use_preset, serialize_presets
+from server.safety.permissions import allowed_presets, can_use_preset, serialize_presets
 from server.services.image_presets import PRESETS, SENSITIVE_PRESETS
 
 
@@ -51,3 +51,18 @@ def test_can_use_preset():
 def test_serialize_presets_dedupes_and_keeps_order():
     assert serialize_presets(["zimage", "qwen", "zimage", " "]) == "zimage,qwen"
     assert serialize_presets([]) == ""
+
+
+def test_can_use_video_rules():
+    from server.safety.permissions import can_use_video
+
+    def V(raw=None, gen=True, role="user"):
+        return User(username="x", pass_hash="x", role=role, can_generate_images=gen,
+                    allowed_image_presets=raw)
+
+    assert can_use_video(V()) and can_use_video(V("zimage, ltx25")) and can_use_video(V("ltx25"))
+    assert not can_use_video(V("zimage")) and not can_use_video(V(""))
+    assert not can_use_video(V(gen=False)) and not can_use_video(V("ltx25", gen=False))
+    assert can_use_video(V("", gen=False, role="admin"))
+    # video izni gorsel presetlerine sizmaz
+    assert allowed_presets(V("ltx25")) == () and can_use_preset(V("ltx25"), "auto") is False

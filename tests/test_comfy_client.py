@@ -168,3 +168,30 @@ async def test_upload_image_posts_multipart_and_returns_loadimage_name():
 async def test_upload_image_rejected_raises():
     with pytest.raises(ComfyError, match="kabul etmedi"):
         await make(lambda r: httpx.Response(400, text="bad")).upload_image(b"x", "a.png")
+
+
+async def test_wait_returns_both_video_and_poster_refs():
+    from server.services.comfy_client import is_video_ref
+
+    def h(req):
+        return httpx.Response(200, json={"p1": {"status": {"status_str": "success"}, "outputs": {
+            "40": {"images": [{"filename": "vid_00001_.mp4", "subfolder": "localagent", "type": "output"}],
+                   "animated": [True]},
+            "42": {"images": [{"filename": "vid_poster_00001_.png", "subfolder": "localagent",
+                               "type": "output"}]}}}})
+
+    refs = await make(h).wait("p1", "cid", 2)
+    assert [is_video_ref(r) for r in refs] == [True, False]
+
+
+async def test_video_fetch_waits_longer_than_image_fetch():
+    seen = []
+
+    def h(req):
+        seen.append(req.extensions["timeout"]["read"])
+        return httpx.Response(200, content=b"x")
+
+    c = make(h)
+    await c.fetch_image({"filename": "a.png"})
+    await c.fetch_image({"filename": "a.MP4"})
+    assert seen[1] > seen[0]

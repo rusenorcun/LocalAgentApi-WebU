@@ -1,6 +1,6 @@
 import pytest
 
-from server.services.image_guard import is_blocked
+from server.safety.minors import is_blocked
 
 
 @pytest.mark.parametrize("text", [

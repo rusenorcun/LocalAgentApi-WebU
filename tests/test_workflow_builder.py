@@ -222,3 +222,49 @@ def test_validate_ignores_runtime_loadimage_names():
     info = {"LoadImage": {"input": {"required": {"image": [["example.png"], {}]}}}}
     problems = validate({k: v for k, v in wf.items() if v["class_type"] == "LoadImage"}, info)
     assert problems == []
+
+
+# ── Video (build_video) ───────────────────────────────────────────────────────
+def _video(source=None, size=(832, 448), frames=121):
+    from server.services.video_presets import VIDEO_PRESETS
+    from server.services.workflow_builder import build_video
+    return build_video(VIDEO_PRESETS["ltx25"], "a cat runs", "", *size, frames, 7, source)
+
+
+def _types(wf):
+    out = {}
+    for n in wf.values():
+        out.setdefault(n["class_type"], []).append(n["inputs"])
+    return out
+
+
+def test_video_sizes_and_frames():
+    import pytest
+    from server.services import video_presets as vp
+    from server.services.image_presets import ASPECTS
+    for q in vp.VIDEO_QUALITIES:
+        for a in ASPECTS:
+            assert all(x % 64 == 0 for x in vp.video_size(q, a))
+        for src in ((896, 1152), (4000, 100), (100, 4000), (64, 64)):
+            assert all(x % 64 == 0 and x >= 64 for x in vp.video_size_for_source(*src, q))
+    assert all(vp.frame_count(d) % 8 == 1 for d in vp.VIDEO_DURATIONS)
+    with pytest.raises(ValueError):
+        vp.video_size_for_source(0, 1, "fast")
+
+
+def test_build_video_from_text_saves_mp4_and_poster():
+    import pytest
+    t = _types(_video())
+    assert "LoadImage" not in t and "LTXVImgToVideoInplace" not in t
+    (lat,), (movie,), (poster,) = t["EmptyLTXVLatentVideo"], t["SaveVideo"], t["SaveImage"]
+    assert (lat["width"], lat["height"], lat["length"]) == (416, 224, 121)
+    assert movie["format"] == "mp4" and movie["filename_prefix"].startswith("localagent/")
+    assert poster["filename_prefix"].startswith("localagent/")
+    with pytest.raises(ValueError):
+        _video(size=(830, 448))
+
+
+def test_build_video_uses_source_as_first_frame():
+    t = _types(_video("localagent/a.png"))
+    assert t["LoadImage"] == [{"image": "localagent/a.png"}]
+    assert len(t["LTXVImgToVideoInplace"]) == 2
