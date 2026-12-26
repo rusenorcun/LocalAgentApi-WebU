@@ -236,7 +236,9 @@ async def _render(spec: JobSpec, comfy: ComfyClient, on_stage: StageFn, preset, 
             continue
         except TimeoutError:
             await comfy.interrupt()
-            raise ComfyError(f"Zaman aşımı ({preset.timeout_s} sn)")
+            log.warning("ComfyUI zaman asimi (%s/%s): %d sn", preset.key, quality, preset.timeout_s)
+            raise ComfyError(f"Zaman aşımı: görsel motoru işi {preset.timeout_s} sn içinde bitiremedi. "
+                             "Bu hata içerik filtresiyle ilgili değil; tekrar deneyin.")
         except asyncio.CancelledError:
             await comfy.interrupt()
             raise

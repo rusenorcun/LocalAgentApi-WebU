@@ -107,9 +107,16 @@ async def test_oom_everywhere_raises():
 
 async def test_timeout_interrupts():
     comfy = FakeComfy(failures=[TimeoutError()])
-    with pytest.raises(ComfyError, match="Zaman"):
+    with pytest.raises(ComfyError, match="Zaman aşımı: görsel motoru") as e:
         await run(ip.JobSpec(request="kedi"), comfy)
     assert comfy.interrupted == 1
+    # Kullanici bunu icerik filtresinin reddi ya da baglanti hatasi sanmamali
+    assert "içerik filtresiyle ilgili değil" in str(e.value)
+
+
+def test_time_budget_covers_cold_model_load():
+    """Soguk diskten yukleme olcumu: ilk adim 103 sn; sicak Maksimum kalite ~75 sn (2026-12-22)."""
+    assert all(p.timeout_s >= 1.5 * (103 + 75) for p in ip.PRESETS.values())
 
 
 async def test_offline_comfy_raises():

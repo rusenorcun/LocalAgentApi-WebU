@@ -45,7 +45,7 @@ class Preset:
     shift: float | None       # ModelSamplingAuraFlow shift (None = dugum yok)
     resolutions: dict
     style_hint: str           # prompt ureticisine presete ozel uslup notu
-    timeout_s: int
+    timeout_s: int            # modelin diskten soguk yuklenmesi DAHIL (100+ sn surebilir)
     default_loras: tuple = ()
     family: str = "default"   # "qwen21": Qwen-Image 2.1 ozel dugumleri, kalite = cozunurluk kademesi
     supports_edit: bool = False  # referans gorselle (talimatli) duzenleme
@@ -97,7 +97,7 @@ PRESETS: dict[str, Preset] = {
             "materials, environment, light direction and quality, camera, lens, film stock. "
             "Negative prompts are IGNORED; express everything positively. Return negative as ''."
         ),
-        timeout_s=120,
+        timeout_s=300,
     ),
     "qwen": Preset(
         key="qwen", label="Qwen-Image (yazı / kompozisyon)",
