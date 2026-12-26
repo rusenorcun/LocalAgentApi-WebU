@@ -55,7 +55,7 @@ async def test_patch_null_resets_to_default_and_empty_list_means_none(client_as)
     async with client_as(admin) as c:
         r = await c.patch(f"/api/v2/admin/users/{t.id}/image-perms", json={"allowed_image_presets": None})
         assert r.json()["allowed_image_presets"] is None
-        assert r.json()["effective_image_presets"] == ["zimage", "qwen", "qwen21", "ltx25"]
+        assert r.json()["effective_image_presets"] == ["zimage", "qwen", "qwen21", "juggernaut", "ltx25"]
         r = await c.patch(f"/api/v2/admin/users/{t.id}/image-perms", json={"allowed_image_presets": []})
         assert r.json()["allowed_image_presets"] == [] and r.json()["effective_image_presets"] == []
     assert (await _fresh(t.id)).allowed_image_presets == ""
@@ -89,7 +89,7 @@ async def test_catalog_and_non_admin_forbidden(client_as):
     user = await make_user("u5")
     async with client_as(admin) as c:
         cat = (await c.get("/api/v2/admin/image-presets")).json()
-    assert {x["key"] for x in cat} == {"zimage", "qwen", "qwen21", "ltx25"}
+    assert {x["key"] for x in cat} == {"zimage", "qwen", "qwen21", "juggernaut", "ltx25"}
     assert {x["key"] for x in cat if x["sensitive"]} == set()   # sansursuz modeller kaldirildi
     assert all(x["label"] for x in cat)
     async with client_as(user) as c:

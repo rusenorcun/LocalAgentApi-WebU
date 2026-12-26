@@ -122,7 +122,7 @@ Tamamen yerel görsel üretim hattı: isteğiniz (her dilde) ret davranışı ka
 powershell -ExecutionPolicy Bypass -File scripts\setup_comfyui.ps1
 ```
 
-Betik (varsayılan `C:\AI`, `-Root` ile değişir) ComfyUI portable sürümünü, custom node'ları (ComfyUI-GGUF, Impact Pack, Impact Subpack) ve `scripts\comfy_models.json` manifest'indeki modelleri indirir. Toplam yaklaşık **76 GB** (Qwen-Image 2.1 presetleri için ek ~32 GB) disk gerekir; uzun sürer ve yarıda kalırsa tekrar çalıştırmak yeterlidir (mevcut dosyalar atlanır). Yalnızca bazı presetler için: `.venv\Scripts\python.exe scripts\download_comfy_models.py --comfy-root C:\AI\ComfyUI_windows_portable\ComfyUI --only zimage`. Manifest'teki repo/dosya adlarını indirmeden doğrulamak için aynı komuta `--check` ekleyin.
+Betik (varsayılan `C:\AI`, `-Root` ile değişir) ComfyUI portable sürümünü, custom node'ları (ComfyUI-GGUF, Impact Pack, Impact Subpack) ve `scripts\comfy_models.json` manifest'indeki modelleri indirir. Toplam yaklaşık **83 GB** (Qwen-Image 2.1 presetleri için ek ~32 GB) disk gerekir; uzun sürer ve yarıda kalırsa tekrar çalıştırmak yeterlidir (mevcut dosyalar atlanır). Yalnızca bazı presetler için: `.venv\Scripts\python.exe scripts\download_comfy_models.py --comfy-root C:\AI\ComfyUI_windows_portable\ComfyUI --only zimage`. Manifest'teki repo/dosya adlarını indirmeden doğrulamak için aynı komuta `--check` ekleyin.
 
 Prompt üretici model ayrıca indirilmelidir (içerik politikasını uygular, standart / sansürlü bir model):
 
@@ -163,6 +163,7 @@ Docker kullanıyorsanız bu değerleri `.env` dosyasına yazın; `COMFY_HOST` ve
 | `zimage` | Hızlı, gerçekçi fotoğraf | Z-Image-Turbo bf16 (Qwen3-4B, Flux VAE) | 8 adım; günlük kullanım için en hızlısı |
 | `qwen` | Görselde yazı, poster, tabela, karmaşık çok nesneli sahne | Qwen-Image-2512 Q8_0 GGUF + Lightning 8-step LoRA | CPU offload gerekir; çözünürlük daha yüksek |
 | `qwen21` | En yüksek kalite, doğal 2K, güçlü yazı çizimi | Qwen-Image 2.1 (7B, bf16) + Qwen3-VL 8B kodlayıcı | 25 adım. **Kalite kademeleri çözünürlüktür:** Hızlı ~1 MP, Kaliteli ~2.25 MP, Maksimum ~4 MP (refine/yüz/büyütme aşaması yok). Lisans: yalnız ticari olmayan kullanım |
+| `juggernaut` | Sinematik, gerçekçi fotoğraf; SDXL LoRA'ları | Juggernaut XL v9 (SDXL, tek dosya checkpoint, ~7 GB) | 35 adım, negatif prompt destekler, uzun yazı çizemez. `auto` yalnız adı geçerse seçer. Lisans: CreativeML OpenRAIL-M; ücretli API hizmeti olarak sunmak ayrıca izin ister |
 
 Stüdyo'da preset `auto` seçilirse prompt üretici isteğe göre seçer (yazı/poster/karikatür/karmaşık sahne veya en yüksek kalite → `qwen21`, diğerleri → `zimage`).
 

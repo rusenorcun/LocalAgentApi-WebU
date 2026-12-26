@@ -221,10 +221,12 @@ def test_manifest_and_presets_agree_on_every_preset_file():
     exp = sr.expected_files()
     from server.services.image_presets import PRESETS
     for p in PRESETS.values():
-        for key in (f"diffusion_models/{p.unet}", f"text_encoders/{p.text_encoder}", f"vae/{p.vae}",
-                    *[f"loras/{l.name}" for l in p.default_loras]):
+        for key in p.files:
             assert key in manifest, f"{p.key}: {key} indirme manifestinde yok"
             assert p.key in manifest[key] and p.key in exp[key]
+    assert PRESETS["juggernaut"].files == ("checkpoints/juggernaut_xl_v9.safetensors",)
+    assert not [k for k in exp if k.endswith("/")]      # bos CLIP/VAE alani "eksik dosya" sayilmasin
+    assert "checkpoints" in sr._API_FOLDERS
 
 
 def test_comfyui_own_files_are_not_listed_as_unused_models(tmp_path):

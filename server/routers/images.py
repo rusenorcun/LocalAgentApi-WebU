@@ -24,7 +24,7 @@ from ..services.video_presets import DEFAULT_DURATION
 
 router = APIRouter(prefix="/api/v2/images", tags=["images"])
 
-PresetIn = Literal["auto", "zimage", "qwen", "qwen21"]
+PresetIn = Literal["auto", "zimage", "qwen", "qwen21", "juggernaut"]
 QualityIn = Literal["fast", "quality", "max"]
 AspectIn = Literal["1:1", "3:4", "4:3", "16:9", "9:16"]
 

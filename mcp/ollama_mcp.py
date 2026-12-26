@@ -148,7 +148,7 @@ async def generate_image(prompt: str, preset: str = "auto", aspect: str | None =
     """Yerel ComfyUI ile görsel üretir (Z-Image, Qwen-Image 2.1…).
 
     prompt: görselin tarifi (istenen dilde; ayrı bir uzman model prompt'u yazar).
-    preset: 'auto' (önerilen) ya da zimage/qwen/qwen21 — izin yoksa hata döner.
+    preset: 'auto' (önerilen) ya da zimage/qwen/qwen21/juggernaut — izin yoksa hata döner.
     aspect: 1:1, 3:4, 4:3, 16:9, 9:16. quality: fast | quality | max.
     delivery: file | inline | both (boşsa API anahtarının profili).
     save_dir: yalnızca IMAGE_SAVE_ROOTS içindeki klasörlere yazılır; boşsa dosya yazılmaz.

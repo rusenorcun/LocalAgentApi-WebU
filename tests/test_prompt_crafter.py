@@ -135,6 +135,12 @@ def test_system_prompt_unrestricted_is_unchanged():
     assert "chroma" not in sp.lower() and "qwen21u" not in sp
 
 
+def test_juggernaut_is_routed_only_by_name():
+    for allowed in (None, ("zimage", "juggernaut")):
+        line, = [x for x in pc.system_prompt("auto", False, allowed).splitlines() if "photo model" in x]
+        assert '"juggernaut"' in line and "only use it when the user names it" in line
+
+
 def test_parse_drops_disallowed_choice():
     import json
     raw = json.dumps({"preset": "qwen", "prompt": "p", "negative": "", "aspect": "1:1", "title": "t"})

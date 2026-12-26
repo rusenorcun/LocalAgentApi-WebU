@@ -49,12 +49,17 @@ def build(preset: Preset, quality: str, prompt: str, negative: str,
     g = _Graph()
     if preset.family == "qwen21":
         return _build_qwen21(g, preset, prompt, negative, width, height, seed, loras)
-    if preset.unet_loader == "gguf":
-        model = _out(g.add("UnetLoaderGGUF", unet_name=preset.unet))
+    is_checkpoint = preset.unet_loader == "checkpoint"
+    if is_checkpoint:
+        ckpt = g.add("CheckpointLoaderSimple", ckpt_name=preset.unet)
+        model, clip, vae = _out(ckpt, 0), _out(ckpt, 1), _out(ckpt, 2)
     else:
-        model = _out(g.add("UNETLoader", unet_name=preset.unet, weight_dtype=preset.weight_dtype))
-    clip = _out(g.add("CLIPLoader", clip_name=preset.text_encoder, type=preset.clip_type))
-    vae = _out(g.add("VAELoader", vae_name=preset.vae))
+        if preset.unet_loader == "gguf":
+            model = _out(g.add("UnetLoaderGGUF", unet_name=preset.unet))
+        else:
+            model = _out(g.add("UNETLoader", unet_name=preset.unet, weight_dtype=preset.weight_dtype))
+        clip = _out(g.add("CLIPLoader", clip_name=preset.text_encoder, type=preset.clip_type))
+        vae = _out(g.add("VAELoader", vae_name=preset.vae))
     for lora in (*preset.default_loras, *loras):
         model = _out(g.add("LoraLoaderModelOnly", model=model, lora_name=lora.name,
                            strength_model=lora.strength))
@@ -74,7 +79,9 @@ def build(preset: Preset, quality: str, prompt: str, negative: str,
             positive=pos, negative=neg, latent_image=latent, denoise=denoise,
         ))
 
-    latent = _out(g.add("EmptySD3LatentImage", width=width, height=height, batch_size=1))
+    # SDXL checkpoint'leri 4 kanalli latent kullanir; digerleri 16 kanalli (SD3 bicimi).
+    latent = _out(g.add("EmptyLatentImage" if is_checkpoint else "EmptySD3LatentImage",
+                        width=width, height=height, batch_size=1))
     image = _out(g.add("VAEDecode", samples=sampler(latent, preset.steps, 1.0, seed), vae=vae))
 
     if quality in ("quality", "max"):

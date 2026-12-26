@@ -48,6 +48,7 @@ _ROUTING = """Preset choice:
     layout, or the user wants the highest quality / native 2K detail.
   - "zimage": everything else (photography, portraits, scenes, art) — fastest.
   ("qwen" is an older Qwen-Image-2512 preset: only use it when the user names it.)
+  ("juggernaut" is the Juggernaut XL (SDXL) photo model: only use it when the user names it.)
 """
 
 _ROUTE_LINES = {
@@ -55,6 +56,7 @@ _ROUTE_LINES = {
                'composition with precise layout, or the user wants the highest quality / native 2K detail.'),
     "zimage": '  - "zimage": everything else (photography, portraits, scenes, art) — fastest.',
     "qwen": '  - "qwen": older Qwen-Image-2512 preset: only use it when the user names it.',
+    "juggernaut": '  - "juggernaut": Juggernaut XL (SDXL) photo model: only use it when the user names it.',
 }
 
 
@@ -64,7 +66,7 @@ def _enum(keys) -> str:
 
 def _restricted_routing(keys: list[str]) -> str:
     lines = [f"Preset choice (ONLY these presets may be used: {_enum(keys)}):"]
-    lines += [_ROUTE_LINES[k] for k in ("qwen21", "zimage", "qwen") if k in keys]
+    lines += [_ROUTE_LINES[k] for k in ("qwen21", "zimage", "qwen", "juggernaut") if k in keys]
     lines.append("If the best-suited preset is not in the list, use the closest allowed one.")
     return "\n".join(lines)
 
@@ -101,7 +103,7 @@ _LEGACY_POLICY_NEGATIVES = (
 
 def _negative(neg: str, allow_nsfw: bool) -> str:
     # Otomatik negatif EKLENMEZ: negatif yalniz kullanicinin (Studyo) ya da
-    # uretecinin verdigi metindir (kalan presetler negatifi zaten kullanmiyor).
+    # uretecinin verdigi metindir (yalniz supports_negative presetler kullanir).
     neg = neg or ""
     for legacy in _LEGACY_POLICY_NEGATIVES:
         neg = neg.replace(legacy, "")

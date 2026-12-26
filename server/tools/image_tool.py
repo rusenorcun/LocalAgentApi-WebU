@@ -16,7 +16,7 @@ from ..services.video_presets import DEFAULT_DURATION, VIDEO_DURATIONS
 from . import ToolSpec, register_tool
 from .context import tool_context
 
-_PRESETS = ["auto", "zimage", "qwen", "qwen21"]
+_PRESETS = ["auto", "zimage", "qwen", "qwen21", "juggernaut"]
 # Kaynak olarak kullanilabilecek is durumlari. queued/running: ayni turda once
 # uretilip hemen duzenlenen gorsel ("ciz, sonra mavi yap"); kuyruk FIFO oldugu icin
 # duzenleme isi islendiginde kaynak bitmis olur.

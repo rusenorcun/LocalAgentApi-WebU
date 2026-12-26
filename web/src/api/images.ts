@@ -1,6 +1,6 @@
 import { api } from './client'
 
-export type PresetKey = 'zimage' | 'qwen' | 'qwen21'
+export type PresetKey = 'zimage' | 'qwen' | 'qwen21' | 'juggernaut'
 // Video modeli yalnız iş nesnelerinde görünür; görsel preseti olarak seçilemez.
 export const VIDEO_PRESET = 'ltx25'
 export type JobPresetKey = PresetKey | typeof VIDEO_PRESET

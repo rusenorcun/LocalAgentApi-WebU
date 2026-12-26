@@ -9,15 +9,15 @@ def U(role="user", raw=None):
 
 def test_uncensored_presets_removed():
     assert SENSITIVE_PRESETS == ()
-    assert set(PRESETS) == {"zimage", "qwen", "qwen21"}
+    assert set(PRESETS) == {"zimage", "qwen", "qwen21", "juggernaut"}
 
 
 def test_default_is_all_presets_when_nothing_sensitive():
-    assert set(allowed_presets(U())) == {"zimage", "qwen", "qwen21"}
+    assert set(allowed_presets(U())) == {"zimage", "qwen", "qwen21", "juggernaut"}
 
 
 def test_default_excludes_sensitive(sensitive_qwen21):
-    assert set(allowed_presets(U())) == {"zimage", "qwen"}
+    assert set(allowed_presets(U())) == {"zimage", "qwen", "juggernaut"}
 
 
 def test_admin_gets_everything_even_with_empty_string():

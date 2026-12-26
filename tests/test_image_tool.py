@@ -38,7 +38,7 @@ async def make_user(**kw):
 async def test_tool_registered_with_schema():
     spec = REGISTRY["generate_image"]
     assert spec.parameters["required"] == ["request"]
-    assert spec.parameters["properties"]["preset"]["enum"] == ["auto", "zimage", "qwen", "qwen21"]
+    assert spec.parameters["properties"]["preset"]["enum"] == ["auto", "zimage", "qwen", "qwen21", "juggernaut"]
 
 
 async def test_tool_without_context_refuses():

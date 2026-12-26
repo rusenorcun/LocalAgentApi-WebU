@@ -415,7 +415,7 @@ async def test_worker_passes_allowed_presets_from_user(monkeypatch, user_id):
     await image_jobs.start()
     jid = await image_jobs.enqueue(user_id=user_id, request="kedi")
     await wait_status(jid)
-    assert seen["allowed"] == ("zimage", "qwen", "qwen21")   # varsayilan kume
+    assert seen["allowed"] == ("zimage", "qwen", "qwen21", "juggernaut")   # varsayilan kume
 
 
 async def test_permission_revoked_while_queued_errors(monkeypatch, user_id):

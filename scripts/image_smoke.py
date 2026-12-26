@@ -1,7 +1,7 @@
 """ComfyUI duman testi + kalibrasyon (LLM kullanmaz).
 
   .venv\\Scripts\\python.exe scripts\\image_smoke.py --check   # workflow'lari /object_info ile dogrula
-  .venv\\Scripts\\python.exe scripts\\image_smoke.py           # 3 preset x 3 kalite uret, sure + tepe VRAM
+  .venv\\Scripts\\python.exe scripts\\image_smoke.py           # her preset x 3 kalite uret, sure + tepe VRAM
   .venv\\Scripts\\python.exe scripts\\image_smoke.py --only qwen   # tek preset (uzun calismalari bolmek icin)
 """
 import argparse
@@ -29,6 +29,7 @@ PROMPTS = {
             'smaller text "LOCAL AGENT" at the bottom',
 }
 PROMPTS["qwen21"] = PROMPTS["qwen"]
+PROMPTS["juggernaut"] = PROMPTS["zimage"]
 NEGATIVE = "low quality, blurry, jpeg artifacts, deformed hands, watermark"
 
 

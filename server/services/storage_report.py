@@ -17,7 +17,7 @@ _GB = 1024 ** 3
 _MANIFEST = config.BASE_DIR / "scripts" / "comfy_models.json"
 # ComfyUI listesi -> dosyanin diskteki klasoru (.gguf modelleri ayri bir listede gelir).
 _API_FOLDERS = {
-    "diffusion_models": "diffusion_models", "unet_gguf": "diffusion_models", "text_encoders": "text_encoders",
+    "checkpoints": "checkpoints", "diffusion_models": "diffusion_models", "unet_gguf": "diffusion_models", "text_encoders": "text_encoders",
     "vae": "vae", "loras": "loras", "latent_upscale_models": "latent_upscale_models",
     "upscale_models": "upscale_models", "ultralytics": "ultralytics",
 }
@@ -34,11 +34,8 @@ def expected_files() -> dict[str, list[str]]:
     """'klasor/ad' -> o dosyayi kullanan preset anahtarlari (gorsel/video preset alanlari + indirme manifesti)."""
     exp: dict[str, set[str]] = {}
     for p in PRESETS.values():
-        exp.setdefault(f"diffusion_models/{p.unet}", set()).add(p.key)
-        exp.setdefault(f"text_encoders/{p.text_encoder}", set()).add(p.key)
-        exp.setdefault(f"vae/{p.vae}", set()).add(p.key)
-        for lora in p.default_loras:
-            exp.setdefault(f"loras/{lora.name}", set()).add(p.key)
+        for dest in p.files:
+            exp.setdefault(dest, set()).add(p.key)
     for v in VIDEO_PRESETS.values():
         for dest in (f"diffusion_models/{v.unet}", f"text_encoders/{v.text_encoder}", f"vae/{v.video_vae}",
                      f"vae/{v.audio_vae}", f"latent_upscale_models/{v.upscaler}"):

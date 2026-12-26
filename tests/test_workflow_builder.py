@@ -23,7 +23,7 @@ def test_every_preset_has_all_aspects():
         assert set(p.resolutions) == set(ASPECTS)
 
 
-# Negatif destekli preset artik yok (Chroma kaldirildi); dal yine de test edilir.
+# Ayri CLIP/VAE dosyali, negatif destekli model (su an preset yok; dal yine de test edilir).
 NEG_PRESET = replace(PRESETS["zimage"], key="negtest", supports_negative=True, shift=None,
                      cfg=4.0, steps=26, refine_steps=14)
 
@@ -53,6 +53,24 @@ def test_zimage_uses_zeroed_negative_and_auraflow_shift():
     assert ks["inputs"]["negative"] == [zid, 0]
     assert ks["inputs"]["model"] == [msid, 0]
     assert ms["inputs"]["shift"] == PRESETS["zimage"].shift
+
+
+def test_juggernaut_uses_checkpoint_model_clip_vae_and_sdxl_latent():
+    p = PRESETS["juggernaut"]
+    wf = build(p, "max", "a cat", "blurry", 1024, 1024, 1, [LoraRef("sdxl.safetensors", 0.7)])
+    assert links_ok(wf)
+    (cid, ck), = nodes(wf, "CheckpointLoaderSimple")
+    assert ck["inputs"] == {"ckpt_name": p.unet}
+    for absent in ("UNETLoader", "CLIPLoader", "VAELoader", "EmptySD3LatentImage", "ModelSamplingAuraFlow"):
+        assert not nodes(wf, absent)
+    assert len(nodes(wf, "EmptyLatentImage")) == 1
+    encodes = [n["inputs"] for _, n in nodes(wf, "CLIPTextEncode")]
+    assert [e["text"] for e in encodes] == ["a cat", "blurry"] and all(e["clip"] == [cid, 1] for e in encodes)
+    (lid, lora), = nodes(wf, "LoraLoaderModelOnly")
+    assert lora["inputs"]["model"] == [cid, 0]
+    assert all(n["inputs"]["model"] == [lid, 0] for _, n in nodes(wf, "KSampler"))
+    for ct in ("VAEDecode", "VAEEncode", "FaceDetailer"):
+        assert nodes(wf, ct) and all(n["inputs"]["vae"] == [cid, 2] for _, n in nodes(wf, ct))
 
 
 def test_qwen_gguf_default_lightning_then_user_loras_in_order():

@@ -31,7 +31,8 @@ class Preset:
     label: str
     description: str
     unet: str
-    unet_loader: str          # "unet" (UNETLoader) | "gguf" (UnetLoaderGGUF)
+    unet_loader: str          # "unet" (UNETLoader) | "gguf" (UnetLoaderGGUF) | "checkpoint" (CheckpointLoaderSimple:
+                              # unet = checkpoint dosyasi, text_encoder/clip_type/vae bos; CLIP ve VAE dosyanin icinde)
     weight_dtype: str         # UNETLoader icin; gguf'ta kullanilmaz
     text_encoder: str
     clip_type: str            # CLIPLoader "type" degeri (object_info ile dogrula)
@@ -49,6 +50,15 @@ class Preset:
     default_loras: tuple = ()
     family: str = "default"   # "qwen21": Qwen-Image 2.1 ozel dugumleri, kalite = cozunurluk kademesi
     supports_edit: bool = False  # referans gorselle (talimatli) duzenleme
+
+    @property
+    def files(self) -> tuple[str, ...]:
+        """Gereken model dosyalari: ComfyUI models/ altinda 'klasor/ad' (manifest "dest" adlari)."""
+        if self.unet_loader == "checkpoint":
+            base = (f"checkpoints/{self.unet}",)
+        else:
+            base = (f"diffusion_models/{self.unet}", f"text_encoders/{self.text_encoder}", f"vae/{self.vae}")
+        return (*base, *(f"loras/{x.name}" for x in self.default_loras))
 
 
 # Qwen-Image 2.1 dogal 2K uretir: refine/yuz/buyutme asamalari yerine kalite
@@ -133,6 +143,22 @@ PRESETS: dict[str, Preset] = {
             "return negative as ''."
         ),
         timeout_s=480, family="qwen21", supports_edit=True,
+    ),
+    "juggernaut": Preset(
+        key="juggernaut", label="Juggernaut XL v9 (SDXL foto)",
+        description="Juggernaut XL v9 · SDXL, 35 adım, sinematik fotogerçekçilik, negatif prompt destekli",
+        unet="juggernaut_xl_v9.safetensors", unet_loader="checkpoint", weight_dtype="default",
+        text_encoder="", clip_type="", vae="",
+        # Model kartinin onerisi: DPM++ 2M Karras, 30-40 adim, CFG 3-7 (dusuk = daha gercekci)
+        steps=35, cfg=5.0, sampler="dpmpp_2m", scheduler="karras", refine_steps=15,
+        supports_negative=True, shift=None, resolutions=_RES_1024,
+        style_hint=(
+            "Juggernaut XL (SDXL): write a concise English prompt of at most 60 words as comma-separated "
+            "descriptive phrases, most important first: subject, action, setting, lighting, camera/lens, "
+            "photographic style. It cannot render long text. Negative prompts work but heavy ones hurt: "
+            "return negative as '' unless the user names something to avoid, then list only those things."
+        ),
+        timeout_s=300,
     ),
 }
 

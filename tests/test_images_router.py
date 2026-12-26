@@ -50,7 +50,7 @@ async def test_presets_offline(client_as):
         r = await c.get("/api/v2/images/presets")
     body = r.json()
     assert r.status_code == 200 and body["comfy_online"] is False and body["allow_nsfw"] is False
-    assert {p["key"] for p in body["presets"]} == {"zimage", "qwen", "qwen21"}
+    assert {p["key"] for p in body["presets"]} == {"zimage", "qwen", "qwen21", "juggernaut"}
     assert all(p["available_qualities"] == [] for p in body["presets"])
 
 
@@ -301,7 +301,7 @@ async def test_presets_hide_unapproved_models_and_mark_sensitive(client_as, sens
     admin = await make_user("padm", role="admin")
     async with client_as(admin) as c:
         body = (await c.get("/api/v2/images/presets")).json()
-    assert {p["key"] for p in body["presets"]} == {"zimage", "qwen", "qwen21"}
+    assert {p["key"] for p in body["presets"]} == {"zimage", "qwen", "qwen21", "juggernaut"}
     assert {p["key"] for p in body["presets"] if p["sensitive"]} == {"qwen21"}
 
     granted = await make_user("pgr", gen=True, presets="zimage,qwen21")
